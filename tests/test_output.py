@@ -25,8 +25,9 @@ from fakes import (
 
 HEALTHY = (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK)
 # fakes.STATS_NONZERO's counts, of a device that is not the one that failed
-STATS_NONZERO_SDA = ["[/dev/sda1].write_io_errs    0", "[/dev/sda1].read_io_errs     3", "[/dev/sda1].flush_io_errs    0",
-                     "[/dev/sda1].corruption_errs  12", "[/dev/sda1].generation_errs  1"]
+STATS_NONZERO_SDA = ["[/dev/sda1].write_io_errs    0", "[/dev/sda1].read_io_errs     3",
+                     "[/dev/sda1].flush_io_errs    0", "[/dev/sda1].corruption_errs  12",
+                     "[/dev/sda1].generation_errs  1"]
 
 
 def _run(monkeypatch, argv, table=True):

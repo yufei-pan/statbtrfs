@@ -587,8 +587,9 @@ def format_device_path(device_path, missing):
 
 # `btrfs device stats` prints `[<device>].<counter> <count>` for each counter of each device of the filesystem, a
 # missing one by its last known path or as devid:<n> (btrfs-progs 4.9.1 and 6.14). A path may hold spaces (measured on
-# EL7: `[/tmp/x/dev dir/b047 b].write_io_errs    0`). A device whose query failed prints no counters: an "ERROR: device
-# stats ioctl failed on <device>: ..." line on stderr takes their place (4.9.1 goes on with the next device, 6.14 stops).
+# EL7: `[/tmp/x/dev dir/b047 b].write_io_errs    0`). A device whose query failed prints no counters: an "ERROR:
+# device stats ioctl failed on <device>: ..." line on stderr takes their place (4.9.1 goes on with the next device,
+# 6.14 stops).
 _STATS_COUNTER_RX = re.compile(r'^\s*\[(.*)\]\.(\w+)\s+(\d+)\s*$')
 
 def parse_device_stats(stats):
@@ -774,7 +775,8 @@ def check_skipped(skipped):
     unhealthy = [status for status in statuses if status.problems or status.failures]
     if not unhealthy:
         return None
-    return Status([row for st in unhealthy for row in st.rows], [], unique([m for st in unhealthy for m in st.problems]),
+    return Status([row for st in unhealthy for row in st.rows], [],
+                  unique([m for st in unhealthy for m in st.problems]),
                   unique([m for st in unhealthy for m in st.failures]),
                   unique([note for st in unhealthy for note in st.notes]),
                   {mount: scrub for st in unhealthy for mount, scrub in st.scrubs.items()})
@@ -873,7 +875,8 @@ def build_status(polled):
             untold.append(mounts)
             failures.append(first)
         if uuid is None or fs_used is None or not device_paths:
-            notes.append(f"{RED}Could not fetch complete info for {mounts}{_because(filesystem_show)}. Skipping...{RESET}")
+            notes.append(f"{RED}Could not fetch complete info for {mounts}{_because(filesystem_show)}. "
+                         f"Skipping...{RESET}")
             failures.append(first)
             continue
         err_dict, read = parse_device_stats(device_stats)
@@ -946,11 +949,11 @@ def run_detached(command):
     `btrfs scrub start` forks the scrub into a background process that keeps our stdout open, cancels the scrub on
     SIGINT and dies of SIGHUP, after which the scrub runs on unrecorded (measured on EL7: its status kept reading "no
     stats available"). So the output goes to a file (reading a pipe to EOF would wait for the whole scrub), and the
-    group of its own keeps the terminal's Ctrl-C away from it. Run as root, or with no terminal, it also gets a session of its
-    own, away from the terminal's hangup. Through sudo on a terminal it stays in the terminal's session instead, where
-    sudo finds the password it remembers per terminal (asked by acquire_root's `sudo -l`), and it runs as `sudo -n`,
-    as every command there: a hangup signals the session's leader and the terminal's foreground group, which it is
-    not in."""
+    group of its own keeps the terminal's Ctrl-C away from it. Run as root, or with no terminal, it also gets a
+    session of its own, away from the terminal's hangup. Through sudo on a terminal it stays in the terminal's session
+    instead, where sudo finds the password it remembers per terminal (asked by acquire_root's `sudo -l`), and it runs
+    as `sudo -n`, as every command there: a hangup signals the session's leader and the terminal's foreground group,
+    which it is not in."""
     in_terminal_session = USE_SUDO and _has_terminal()
     command = _as_root(command)
     if not in_terminal_session:
@@ -958,8 +961,8 @@ def run_detached(command):
     elif sys.version_info >= (3, 11):
         group = {'process_group': 0}
     else:
-        # Python 3.6 to 3.10 have no process_group: the child calls setpgrp before exec. preexec_fn is unsafe where other
-        # threads run, and none does while -s starts a scrub.
+        # Python 3.6 to 3.10 have no process_group: the child calls setpgrp before exec. preexec_fn is unsafe where
+        # other threads run, and none does while -s starts a scrub.
         group = {'preexec_fn': os.setpgrp}
     with tempfile.TemporaryFile() as output:
         try:

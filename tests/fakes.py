@@ -116,7 +116,8 @@ STATS_DEGRADED_OLD_REAL = [f"[/tmp/b047/nodes/a{n}].{name:<16} 0" for n in (1, 2
 # A query that failed for the second device of SHOW_MULTI_DEVICE: btrfs-progs prints the first device's counters and,
 # on stderr (after stdout in a reply), the error from cmds-device.c ("device stats ioctl failed on %s: %s", 4.9.1 and
 # 6.14 alike; 4.9.1 goes on to the next device, 6.14 stops). Not seen for real: no way to make the query fail was found.
-STATS_SECOND_DEVICE_FAILED = STATS_MULTI_DEVICE[:5] + ["ERROR: device stats ioctl failed on /dev/nvme1n1: No such device"]
+STATS_SECOND_DEVICE_FAILED = STATS_MULTI_DEVICE[:5] + [
+    "ERROR: device stats ioctl failed on /dev/nvme1n1: No such device"]
 
 SCRUB_NEVER = [
     "scrub status for 11111111-2222-3333-4444-555555555555",
