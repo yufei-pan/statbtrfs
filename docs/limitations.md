@@ -11,7 +11,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   btrfs: command not found" (measured on sudo 1.8.23, 1.9.5, 1.9.9 and 1.9.16, 2026-11-26).
 - Why: sudo exits 1, not 127, for a missing command, and statbtrfs checks its own PATH only. A command that matches
   no rule makes sudo want a password before it says the command was not found, and `sudo -n` (on a terminal, and
-  with no terminal where sudo could not run `btrfs --version`) says only that. Telling the case apart would take
+  with no terminal where sudo could not run the first `btrfs filesystem show`) says only that. Telling the case apart would take
   another command and code path (asking sudo's PATH) for a rare setup.
 - Revisit when: someone hits it.
 - Approved: 2026-10-23, the user chose "Known limitation (Recommended)".
@@ -21,8 +21,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: statbtrfs run as a user (not root) through the per-command sudo fallback, on a
   terminal, where sudo authenticates with no question and no NOPASSWD rule (an ssh agent through
   pam_ssh_agent_auth, Kerberos) and remembers nothing at that moment: the status and cancel commands run as
-  `sudo -n`, which does not try, so they are refused: "Could not fetch complete info for <mount>. Skipping...",
-  exit 2, where 0.45 worked. That happens with sudo set to ask every time (`timestamp_timeout=0`); with -s or -w
+  `sudo -n`, which does not try, so they are refused: "Could not fetch complete info for <mount>: sudo: a
+  password is required. Skipping...", exit 2, where 0.45 worked. That happens with sudo set to ask every time (`timestamp_timeout=0`); with -s or -w
   and -i longer than sudo's timeout (5 minutes by default), from the first poll after the remembered sign-in ran
   out, and a Ctrl-C cancel then says "Could not cancel the scrub on <mount>: sudo: a password is required."; and
   in a background job whose input is not the terminal (`nohup statbtrfs -s &`, `statbtrfs </dev/null &`), from
