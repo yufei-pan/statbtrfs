@@ -120,7 +120,7 @@ def test_exit_failure_when_the_device_stats_cannot_be_read(monkeypatch, capsys, 
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_FAILURE
-    assert f"Could not read the device stats of /mnt/a{said}." in capsys.readouterr().out
+    assert f"Could not read the device stats of /mnt/a{said}." in capsys.readouterr().out.splitlines()
     assert [row[3:8] for row in rows] == [["N/A"] * 5]
 
 
@@ -128,7 +128,7 @@ def test_exit_failure_when_the_device_stats_cannot_be_read(monkeypatch, capsys, 
 def test_a_filesystem_that_could_not_be_read_is_noted_with_what_was_said(monkeypatch, capsys, show, said):
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, STATS_ZERO, SCRUB_FINISHED_OK)})
     assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
-    assert f"Could not fetch complete info for /mnt/a{said}. Skipping..." in capsys.readouterr().out
+    assert f"Could not fetch complete info for /mnt/a{said}. Skipping..." in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.parametrize("scrub, said", REFUSALS[:4] + [
@@ -138,7 +138,7 @@ def test_a_scrub_status_that_could_not_be_read_is_noted_with_what_was_said(monke
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)  # the re-reads
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, scrub)})
     assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
-    assert f"Could not read the scrub status of /mnt/a{said}." in capsys.readouterr().out
+    assert f"Could not read the scrub status of /mnt/a{said}." in capsys.readouterr().out.splitlines()
 
 
 def test_device_stats_that_lack_a_missing_devices_counters_are_noted(monkeypatch, capsys):
@@ -168,14 +168,20 @@ def test_device_stats_of_some_devices_only_are_noted(monkeypatch, capsys, stats_
     assert [row[3:8] for row in rows] == [counts]
 
 
-@pytest.mark.parametrize("show, stats", [(SHOW_DEGRADED_OLD_REAL, STATS_DEGRADED_OLD_REAL),
-                                         (SHOW_SPACE_PATH, STATS_SPACE_PATH)], ids=["degraded", "space-in-path"])
-def test_device_stats_of_every_device_need_no_note(monkeypatch, capsys, show, stats):
-    # Real btrfs-progs 4.9.1: a degraded mount's stats list the missing device too (show counts it as missing), and a
-    # path with a space is a device like any other.
+@pytest.mark.parametrize("show, stats, counts", [(SHOW_DEGRADED_OLD_REAL, STATS_DEGRADED_OLD_REAL, (0, 0, 0, 0, 0)),
+                                                 (SHOW_SPACE_PATH, STATS_SPACE_PATH, (0, 4, 0, 2, 0))],
+                         ids=["degraded", "space-in-path"])
+def test_device_stats_of_every_device_need_no_note(monkeypatch, capsys, show, stats, counts):
+    # Real btrfs-progs 4.9.1: a degraded mount's stats list the missing device too (show counts it as missing: a
+    # problem, exit 1, with 0 errors in the row), and a path with a space is a device like any other (its two non-zero
+    # counts are in the row, exit 1).
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
-    _run(monkeypatch, [])
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
+    assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS
     assert "device stats" not in capsys.readouterr().out
+    assert [row[3:8] for row in rows] == [[statbtrfs.color_error_count(n) for n in counts]]
 
 
 def test_scrub_run_does_not_end_green_over_unreadable_device_stats(monkeypatch, capsys):

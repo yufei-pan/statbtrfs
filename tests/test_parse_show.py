@@ -25,7 +25,7 @@ def test_parse_show_multi_device_paths():
     assert missing == 0
 
 
-def test_parse_show_incomplete_returns_nones():
+def test_parse_show_incomplete_has_uuid_and_no_device_paths():
     uuid, fs_used, device_paths, missing = statbtrfs.parse_show_info(SHOW_INCOMPLETE)
     assert uuid == "11111111-2222-3333-4444-555555555555"
     assert fs_used == "1.00GiB"
