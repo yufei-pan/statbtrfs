@@ -34,23 +34,33 @@ unreadable /proc/self/mountinfo, or a filesystem that could not be asked whether
 read-only, no root); 130 interrupted; 141 the reader of stdout went away (| head).
 
 Known limitations (see docs/limitations.md):
-  - When each btrfs command has to run through sudo, a missing btrfs shows as "Could not fetch complete info …
-    Skipping…" rather than "btrfs not found on PATH".
+  - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs missing from sudo's PATH shows as
+    "Could not fetch complete info for <mount>: sudo: a password is required" rather than "btrfs not found".
   - On a terminal, the status and cancel commands run through `sudo -n`, so a sudo that signs in with no question
     (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch complete info".
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
 
-Deferred to 0.47 (see docs/limitations.md):
-  - When each btrfs command has to run through sudo, -s starts no scrub while sudo wants a password for btrfs.
-    Until then, run statbtrfs as root, let sudo run statbtrfs itself (without a password where there is no
-    terminal), or let sudo run btrfs with NOPASSWD.
-  - With no terminal (cron, ssh, mssh), a sudo that wants a password for btrfs counts each refused command as a
-    failed login, which pam_faillock can lock the account for: give btrfs NOPASSWD there.
-  - The notes for a status that could not be read do not name what sudo refused.
-  - A device stats reply that lacks one device's counters reads as the sum of the others'.
-  - With -s -d, a skipped filesystem that could not be read is reported, at the end of a run that scrubs
-    another one, as having "a problem".
+Upgrading to 0.47 from 0.46:
+  - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
+    with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
+    session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
+    said "Could not start scrub on <mount>: sudo: a terminal is required to read the password …". With nothing
+    remembered (sudo set to ask every time, a background run that could not ask) it says "… a password is required",
+    also for a sudo that signs in with no question, which 0.46 started there (and then could not read: exit 2).
+  - With no terminal (cron, ssh, mssh) through that sudo, statbtrfs runs `sudo btrfs --version` once. Where it
+    fails, every command runs as `sudo -n`: a sudo that wants a password counts one failed login per run with
+    pam_faillock, where 0.46 counted one per command (sudo 1.9.9 still counts each). Where it runs (NOPASSWD, a
+    sign-in with no question, an askpass helper), the commands run as before.
+  - The notes about what could not be read end with what sudo or btrfs said: "Could not fetch complete info for
+    <mount>: sudo: a password is required. Skipping...", "Could not read the device stats of <mount>: Sorry, user …
+    is not allowed to execute …", "Could not read the scrub status of <mount>: WARNING: failed to open status file …".
+  - Device stats are read for a device path that holds a space (0.46 skipped them: 0 errors, or N/A). A reply that
+    lacks a device's counters (its query failed) now adds "Could not read the device stats of N of the M devices of
+    <mount>: …" and exit 2 (1 when a problem is found), where 0.46 showed the other devices' sum as the whole.
+  - -s -d: a skipped filesystem that could not be checked ends "skipped by -d, but it could not be checked: see the
+    notes above", where 0.46 said "it has a problem"; one whose `btrfs filesystem show` failed now counts in "N
+    skipped by -d need attention".
 
 Upgrading to 0.46 from 0.45:
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), a command that sudo

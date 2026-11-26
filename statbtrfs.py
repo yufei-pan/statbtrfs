@@ -1186,7 +1186,7 @@ def watch_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
         return EXIT_INTERRUPTED
 
 def scrub_interrupted(started, adopted, running, queue, via):
-    """Ctrl-C during -s. Scrubs keep running (they run in their own session) unless the user,
+    """Ctrl-C during -s. Scrubs keep running (they run in a process group of their own: see run_detached) unless the user,
     asked on a terminal, cancels the ones this run started. via maps a mount to the mount of its filesystem
     the scrub was started through (the resume advice names that one)."""
     ours = [mount for mount in started if mount in running]
