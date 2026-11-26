@@ -27,8 +27,10 @@ def non_root(monkeypatch):
 
 @pytest.fixture(params=[True, False], ids=["terminal", "no-terminal"])
 def terminal(request, monkeypatch):
-    """Both outcomes of the check for a controlling terminal, forced."""
+    """Both outcomes of the check for a controlling terminal, forced; plain sudo allowed with no terminal, as for a
+    library caller that never calls acquire_root."""
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: request.param)
+    monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
     return request.param
 
 
@@ -110,16 +112,44 @@ def test_acquire_root_with_no_stdin_is_not_a_terminal_input(monkeypatch, non_roo
 
 
 def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, terminal):
-    # e.g. sudoers allows only /usr/bin/btrfs: re-running the script is refused
-    _sudo_list_returns(monkeypatch, 1)
+    # e.g. sudoers allows only /usr/bin/btrfs: re-running the script is refused. With no terminal a plain `sudo -l`
+    # follows, refused too here (a password sudo with nobody to ask), so the commands run as `sudo -n` there as well.
+    checks = _sudo_list_returns(monkeypatch, 1)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     statbtrfs.acquire_root([])
     assert non_root == []
     assert statbtrfs.USE_SUDO is True
+    assert checks[1:] == ([] if terminal else [["/usr/bin/sudo", "-l"]])
     seen = []
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", _fake_run_command(seen, stdout=["out"], stderr=["err"]))
     assert statbtrfs.execute_command(["btrfs", "scrub", "status", "/mnt/a"]) == ["out", "err"]
-    assert seen == [_sudo(terminal) + ["btrfs", "scrub", "status", "/mnt/a"]]
+    assert seen == [["sudo", "-n", "btrfs", "scrub", "status", "/mnt/a"]]
+
+
+@pytest.mark.parametrize("lists, prefix", [(0, ["sudo"]), (1, ["sudo", "-n"])], ids=["signs-in", "cannot"])
+def test_with_no_terminal_one_plain_sudo_l_decides_how_the_commands_run(monkeypatch, non_root, lists, prefix):
+    # cron, `ssh host statbtrfs`, mssh, and sudo may not run statbtrfs: one plain `sudo -l`. Where it lists (it signed in
+    # with no question or through an askpass helper, or needed no password), each command runs as plain sudo, as in
+    # 0.46; where it can't, as `sudo -n`, whose refusal PAM does not count as a failed login (plain sudo's it does).
+    checks = []
+
+    def call(command, **kw):
+        checks.append(command)
+        return 1 if "--" in command else lists  # the re-exec check is refused, the plain `sudo -l` answers `lists`
+
+    monkeypatch.setattr(statbtrfs.subprocess, "call", call)
+    monkeypatch.setattr(statbtrfs.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(statbtrfs, "_in_foreground", lambda: False)
+    monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
+    monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
+    statbtrfs.acquire_root(["-s"])
+    assert checks[0][:3] == ["/usr/bin/sudo", "-n", "-l"]
+    assert checks[1:] == [["/usr/bin/sudo", "-l"]]
+    seen = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "run_command", _fake_run_command(seen))
+    statbtrfs.execute_command(["btrfs", "device", "stats", "/mnt/a"])
+    assert seen == [prefix + ["btrfs", "device", "stats", "/mnt/a"]]
 
 
 def test_scrub_cancel_goes_through_per_command_sudo(monkeypatch, terminal):
@@ -248,5 +278,5 @@ def test_btrfs_replies_carry_stderr_after_stdout(monkeypatch):
     fs = {"uuid": None, "mounts": ["/mnt/a"]}
     status = statbtrfs.build_status(statbtrfs.poll_filesystems([fs]))
     assert status.scrubs["/mnt/a"]["scrub_status"] == "unknown"
-    assert status.failures is True
+    assert status.failures == ["/mnt/a"]
     assert statbtrfs.execute_command(["btrfs", "scrub", "status", "/mnt/a"]) == SCRUB_FAILED_READ_MODERN

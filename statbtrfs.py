@@ -252,7 +252,7 @@ Hl;gbiTI8o5D5Z4A,e4Oo1eTO3VRHO*Y;b,P#0]1$`&tE].&i0#sSq\f3m!L'S>Nm"MVl7L'hg,;[qaK
 K!8>YM<.Gl+aB]g5`V2VPBifYVHa,f%+Uq&+h-`SKf.?VJ24gBhH2a;a8hS>1gYeq#:Gdp6uc'''
 	exec(zlib.decompress(base64.a85decode(_SRC_B85)).decode("utf-8"), multiCMD.__dict__)
 
-version='0.46'
+version='0.47'
 __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
@@ -315,6 +315,9 @@ class Screen:
 
 # Prefix each btrfs command with sudo. Set by acquire_root() for the per-command fallback.
 USE_SUDO = os.geteuid() != 0
+# Whether that sudo runs plain (not `sudo -n`) where statbtrfs has no terminal: acquire_root's plain `sudo -l` decides.
+# Library callers that never call it keep plain sudo there.
+_PLAIN_SUDO_WITHOUT_TERMINAL = True
 MAX_PARALLEL_COMMANDS = 32
 
 def _is_root():
@@ -327,7 +330,7 @@ def acquire_root(argv):
     remembers nothing, timestamp_timeout=0: the check below asks, and so does the re-exec; one sudo log
     entry per run instead of one per command). Otherwise, e.g. a sudoers rule that allows only
     btrfs, fall back to running each btrfs command through sudo."""
-    global USE_SUDO
+    global USE_SUDO, _PLAIN_SUDO_WITHOUT_TERMINAL
     if _is_root():
         USE_SUDO = False
         return
@@ -344,6 +347,14 @@ def acquire_root(argv):
     if subprocess.call(check + command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
         os.execv(sudo, [sudo, '--'] + command)
     USE_SUDO = True
+    if not _has_terminal():
+        # No terminal (cron, ssh without -t, mssh): plain sudo can't ask, and where it wants a password PAM counts each
+        # refusal as a failed login (pam_faillock locks the account for it); `sudo -n` counts none, but also refuses a
+        # sudo that signs in with no question (an ssh agent, Kerberos) or asks an askpass helper. One plain `sudo -l`
+        # decides for the run: where it lists (it signed in, or needed no password), every command runs as plain sudo,
+        # as before; where it can't (one counted failure), as `sudo -n`.
+        _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, '-l'], stdout=subprocess.DEVNULL,
+                                                      stderr=subprocess.DEVNULL) == 0
 
 def _stdin_is_terminal():
     """Whether stdin is a terminal. It is not when fd 0 is closed (`statbtrfs 0<&-`: sys.stdin is None)."""
@@ -372,20 +383,20 @@ def _has_terminal():
         return False
     return True
 
-def _as_root(command, own_session=False):
+def _as_root(command):
     """command as statbtrfs runs it: behind the per-command fallback, through sudo, with `-n` where it could stop at
-    sudo's password prompt: a command multiCMD starts in a process group of its own while statbtrfs has a terminal.
-    There sudo 1.8.23 to 1.9.16 stopped and statbtrfs waited until a Ctrl-C, showing a password typed meanwhile; with
-    -n it fails at once ("sudo: a password is required"), and the rest run on the password that acquire_root's `sudo -l`
-    asked for, where it could ask (stdin the terminal, or statbtrfs in the terminal's foreground); a run it could not
-    ask in has none, and fails there at once.
-    Elsewhere (no terminal, or own_session: a scrub start's session has none) plain sudo can't stop at a terminal
-    prompt: it asks an askpass helper if one is set (and waits for it), else it fails by itself; and `-n` would only
-    refuse, before it tries, a sudo that authenticates without a question (a PAM ssh agent or Kerberos) or asks the
-    helper. Plain sudo has a cost with no terminal: PAM counts each refusal as a failed login (docs/limitations.md)."""
+    sudo's password prompt: on a terminal, as multiCMD starts each command in a process group of its own, and so
+    does run_detached. There sudo 1.8.23 to 1.9.16 stopped and statbtrfs waited until a Ctrl-C, showing a password
+    typed meanwhile; with -n it fails at once ("sudo: a password is required"), and the rest run on the password that
+    acquire_root's `sudo -l` asked for, where it could ask (stdin the terminal, or statbtrfs in the terminal's
+    foreground); a run it could not ask in has none, and fails there at once.
+    With no terminal plain sudo can't stop at a terminal prompt: it asks an askpass helper if one is set (and waits for
+    it), else it fails by itself; `-n` would refuse, before it tries, a sudo that authenticates without a question (a
+    PAM ssh agent or Kerberos) or asks the helper. But PAM counts each refusal of plain sudo as a failed login, so
+    there it runs plain only where acquire_root's plain `sudo -l` could list (_PLAIN_SUDO_WITHOUT_TERMINAL)."""
     if not USE_SUDO:
         return command
-    return ['sudo'] + (['-n'] if not own_session and _has_terminal() else []) + command
+    return ['sudo'] + ([] if _PLAIN_SUDO_WITHOUT_TERMINAL and not _has_terminal() else ['-n']) + command
 
 # Each reply is the command's stdout, then its stderr: btrfs reports some failures only there (`scrub
 # status` that failed to read the status file part way still exits 0). The parsers skip lines they don't know.
@@ -542,7 +553,8 @@ def parse_show_uuid(info):
     return None
 
 def parse_show_info(info):
-    """Returns (uuid, fs_used, device_path, missing_device_count) from `btrfs filesystem show`."""
+    """Returns (uuid, fs_used, device_paths, missing_device_count) from `btrfs filesystem show`: device_paths lists the
+    devices it shows ([] for none), and the filesystem has as many again as missing_device_count."""
     fs_used = None
     total_devices = None
     device_paths = []
@@ -565,25 +577,31 @@ def parse_show_info(info):
         elif "*** Some devices missing" in line:
             some_missing = True
     missing = max(marked_missing, (total_devices or 0) - len(device_paths), int(some_missing))
-    device_path = ", ".join(device_paths) if device_paths else None
-    return uuid, fs_used, device_path, missing
+    return uuid, fs_used, device_paths, missing
 
 def format_device_path(device_path, missing):
     if not missing:
         return device_path
     return f"{device_path}, {RED}{missing} missing{RESET}"
 
+# `btrfs device stats` prints `[<device>].<counter> <count>` for each counter of each device of the filesystem, a
+# missing one by its last known path or as devid:<n> (btrfs-progs 4.9.1 and 6.14). A path may hold spaces (measured on
+# EL7: `[/tmp/x/dev dir/b047 b].write_io_errs    0`). A device whose query failed prints no counters: an "ERROR: device
+# stats ioctl failed on <device>: ..." line on stderr takes their place (4.9.1 goes on with the next device, 6.14 stops).
+_STATS_COUNTER_RX = re.compile(r'^\s*\[(.*)\]\.(\w+)\s+(\d+)\s*$')
+
 def parse_device_stats(stats):
-    # Multi-device filesystems print one block per device; sum each counter across devices.
+    """(each counter summed across devices, the devices with counters) of a `btrfs device stats` reply. Lines of any
+    other shape are skipped."""
     err_dict = {}
+    devices = set()
     for line in stats:
-        parts = line.split()
-        if len(parts) != 2 or not parts[1].isdigit():
-            continue
-        key, val = parts
-        key = key.split(".")[-1]
-        err_dict[key] = err_dict.get(key, 0) + int(val)
-    return err_dict
+        match = _STATS_COUNTER_RX.match(line)
+        if match:
+            device, key, count = match.groups()
+            devices.add(device)
+            err_dict[key] = err_dict.get(key, 0) + int(count)
+    return err_dict, devices
 
 def color_error_count(error_count):
     if int(error_count) == 0:
@@ -755,8 +773,9 @@ def check_skipped(skipped):
     unhealthy = [status for status in statuses if status.problems or status.failures]
     if not unhealthy:
         return None
-    return Status([row for st in unhealthy for row in st.rows], [], any(st.problems for st in unhealthy),
-                  any(st.failures for st in unhealthy), unique([note for st in unhealthy for note in st.notes]),
+    return Status([row for st in unhealthy for row in st.rows], [], unique([m for st in unhealthy for m in st.problems]),
+                  unique([m for st in unhealthy for m in st.failures]),
+                  unique([note for st in unhealthy for note in st.notes]),
                   {mount: scrub for st in unhealthy for mount, scrub in st.scrubs.items()})
 
 def recheck_skipped(skipped_filesystems, before):
@@ -815,56 +834,75 @@ TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot"
 
 Status = namedtuple('Status', 'rows running problems failures notes scrubs')
 
+def _last_line(reply):
+    """The last line of a command's reply that is not blank, stripped, or None. A reply is stdout then stderr, so
+    that is what sudo or btrfs said last: on a failure, why."""
+    return next((line.strip() for line in reversed(reply) if line.strip()), None)
+
+def _because(reply):
+    """': <reply's last line>' for a note about a reply that could not be read, or '' for an empty reply."""
+    said = _last_line(reply)
+    return f": {said.rstrip('.')}" if said else ""
+
 def build_status(polled):
-    """Status of poll_filesystems() output: table rows, running filesystems, whether problems
-    (device errors, scrub errors, missing devices, a filesystem forced read-only) or failures (unreadable
-    filesystems, a scrub status or device stats that could not be read, a scrub that did not complete, mountinfo
-    unreadable)
-    were seen, notes to show with the table, and the parsed scrub status per first mountpoint."""
+    """Status of poll_filesystems() output: table rows, running filesystems, the filesystems (by first mountpoint) with
+    problems (device errors, scrub errors, missing devices, forced read-only) and those with failures (unreadable,
+    a scrub status or device stats, of every device, that could not be read, a scrub that did not complete, mountinfo
+    unreadable, a forced read-only state that could not be told), notes to show with the table, and the parsed scrub
+    status per first mountpoint. A list of problems or failures is true when it holds one."""
     rows, running, notes = [], [], []
     scrubs = {}
-    problems = failures = False
+    problems, failures = [], []
     unchecked = False  # mountinfo could not be read: no forced read-only state was checked
     untold = []     # filesystems that look forced read-only, which the check could not confirm
     for fs, filesystem_show, device_stats, scrub_output, forced in polled:
-        uuid, fs_used, device_path, missing = parse_show_info(filesystem_show)
+        uuid, fs_used, device_paths, missing = parse_show_info(filesystem_show)
         mounts = ', '.join(fs['mounts'])
+        first = fs['mounts'][0]
         # Whether it was forced read-only does not depend on `btrfs filesystem show`: apply it to every filesystem.
         if forced is True:
-            problems = True
+            problems.append(first)
             notes.append(f"{RED}{mounts}: read-only, though mounted read-write, so it takes no writes: btrfs does this "
                          f"after an error (\"forced readonly\" in `dmesg`). Once the cause is fixed, unmount and mount "
                          f"it again, or reboot: btrfs refuses a remount read-write after an error.{RESET}")
         elif forced is None:
             unchecked = True
+            failures.append(first)
         elif forced == UNTOLD:
             untold.append(mounts)
-        if uuid is None or fs_used is None or device_path is None:
-            notes.append(f"{RED}Could not fetch complete info for {mounts}. Skipping...{RESET}")
-            failures = True
+            failures.append(first)
+        if uuid is None or fs_used is None or not device_paths:
+            notes.append(f"{RED}Could not fetch complete info for {mounts}{_because(filesystem_show)}. Skipping...{RESET}")
+            failures.append(first)
             continue
-        err_dict = parse_device_stats(device_stats)
+        err_dict, read = parse_device_stats(device_stats)
+        listed = len(device_paths) + missing
         scrub_data = parse_scrub_status(scrub_output)
         if not err_dict:
             # btrfs prints a counter per device, so a reply with none (sudo refused this command, or btrfs failed)
             # says nothing about errors: not "0 errors".
-            notes.append(f"{YELLOW}Could not read the device stats of {mounts}.{RESET}")
-            failures = True
-        scrubs[fs['mounts'][0]] = scrub_data
+            notes.append(f"{YELLOW}Could not read the device stats of {mounts}{_because(device_stats)}.{RESET}")
+            failures.append(first)
+        elif len(read) < listed:
+            # One device's query failed: the counters shown are the others', and its errors are not known.
+            notes.append(f"{YELLOW}Could not read the device stats of {listed - len(read)} of the {listed} devices of "
+                         f"{mounts}{_because(device_stats)}.{RESET}")
+            failures.append(first)
+        scrubs[first] = scrub_data
         if scrub_data["scrub_status"] == "running":
             running.append(fs)
         if missing or any(err_dict.values()) or scrub_data["has_errors"]:
-            problems = True
+            problems.append(first)
         if scrub_data["scrub_status"] == "unknown":
-            notes.append(f"{YELLOW}Could not read the scrub status of {mounts}.{RESET}")
-            failures = True
+            notes.append(f"{YELLOW}Could not read the scrub status of {mounts}{_because(scrub_output)}.{RESET}")
+            failures.append(first)
         elif scrub_data["incomplete"]:
             notes.append(f"{YELLOW}The last scrub of {mounts} did not complete: continue it with "
                          f"`{' '.join(scrub_command('resume', scrub_mount(fs)))}`.{RESET}")
-            failures = True
+            failures.append(first)
         rows.append([
             f"{RED}forced read-only{RESET}: {mounts}" if forced is True else mounts,
-            format_device_path(device_path, missing),
+            format_device_path(', '.join(device_paths), missing),
             fs_used,
             *[color_error_count(err_dict.get(key, 0)) if err_dict else "N/A" for key in
               ('write_io_errs', 'read_io_errs', 'flush_io_errs', 'corruption_errs', 'generation_errs')],
@@ -878,12 +916,10 @@ def build_status(polled):
         # One text for the run (merge_status drops a repeat): the unreadable file is one fact, not one per filesystem.
         notes.append(f"{YELLOW}Could not read {PROC_MOUNTINFO}: not checked whether a filesystem was forced "
                      f"read-only.{RESET}")
-        failures = True
     if untold:
         notes.append(f"{YELLOW}{'; '.join(untold)}: read-only, though mounted read-write, and btrfs could not be "
                      f"asked whether it was forced read-only after an error (check `dmesg`).{RESET}")
-        failures = True
-    return Status(rows, running, problems, failures, notes, scrubs)
+    return Status(rows, running, unique(problems), unique(failures), notes, scrubs)
 
 def unique(items):
     """items without repeats, in order."""
@@ -894,8 +930,8 @@ def merge_status(status, extra):
     """status with the rows, notes and verdicts of extra (a Status or None) added."""
     if extra is None:
         return status
-    return Status(status.rows + extra.rows, status.running, status.problems or extra.problems,
-                  status.failures or extra.failures, unique(status.notes + extra.notes), status.scrubs)
+    return Status(status.rows + extra.rows, status.running, unique(status.problems + extra.problems),
+                  unique(status.failures + extra.failures), unique(status.notes + extra.notes), status.scrubs)
 
 def exit_code(problems, failures):
     # A health problem matters more than a filesystem we couldn't read.
@@ -904,16 +940,30 @@ def exit_code(problems, failures):
     return EXIT_FAILURE if failures else EXIT_OK
 
 def run_detached(command):
-    """Run command in a session of its own; return (returncode, output) as soon as it exits.
+    """Run command in a process group of its own; return (returncode, output) as soon as it exits.
 
-    `btrfs scrub start` forks the scrub into a background process that keeps our stdout open and
-    cancels the scrub on SIGINT. So the output goes to a file (reading a pipe to EOF would wait
-    for the whole scrub), and the new session keeps the terminal's Ctrl-C and hangup away from it."""
-    command = _as_root(command, own_session=True)
+    `btrfs scrub start` forks the scrub into a background process that keeps our stdout open, cancels the scrub on
+    SIGINT and dies of SIGHUP, after which the scrub runs on unrecorded (measured on EL7: its status kept reading "no
+    stats available"). So the output goes to a file (reading a pipe to EOF would wait for the whole scrub), and the
+    group of its own keeps the terminal's Ctrl-C away from it. Run as root, or with no terminal, it also gets a session of its
+    own, away from the terminal's hangup. Through sudo on a terminal it stays in the terminal's session instead, where
+    sudo finds the password it remembers per terminal (asked by acquire_root's `sudo -l`), and it runs as `sudo -n`,
+    as every command there: a hangup signals the session's leader and the terminal's foreground group, which it is
+    not in."""
+    in_terminal_session = USE_SUDO and _has_terminal()
+    command = _as_root(command)
+    if not in_terminal_session:
+        group = {'start_new_session': True}
+    elif sys.version_info >= (3, 11):
+        group = {'process_group': 0}
+    else:
+        # Python 3.6 to 3.10 have no process_group: the child calls setpgrp before exec. preexec_fn is unsafe where other
+        # threads run, and none does while -s starts a scrub.
+        group = {'preexec_fn': os.setpgrp}
     with tempfile.TemporaryFile() as output:
         try:
             returncode = subprocess.call(command, stdin=subprocess.DEVNULL, stdout=output,
-                                         stderr=subprocess.STDOUT, start_new_session=True)
+                                         stderr=subprocess.STDOUT, **group)
         except OSError as e:
             return 127, str(e)
         output.seek(0)
@@ -960,8 +1010,7 @@ def cancel_scrub(mount):
     returncode, reply = _run_scrub_cancel(mount)
     if returncode == 0:
         return None
-    said = [line.strip() for line in reply if line.strip()]
-    return said[-1] if said else f'exit code {returncode}'
+    return _last_line(reply) or f'exit code {returncode}'
 
 def describe_scrub(scrub_data):
     if scrub_data is None:
@@ -1081,8 +1130,10 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
     mounts = [fs['mounts'][0] for fs in filesystems]
     incomplete = [m for m in mounts if m not in failed and status.scrubs.get(m, SCRUB_UNKNOWN)["scrub_status"]
                   in SCRUB_INCOMPLETE + ("unknown",)]
-    # Filesystems -d skipped that have a problem (their rows are in skipped): they set the exit code too.
-    attention = list(skipped.scrubs) if skipped is not None else []
+    # Filesystems -d skipped that have a problem or could not be checked (their rows and notes are in skipped): they
+    # set the exit code too.
+    attention = [] if skipped is None else [fs['mounts'][0] for fs in skipped_filesystems
+                                            if fs['mounts'][0] in skipped.problems + skipped.failures]
     code = exit_code(status.problems, status.failures or bool(failed))
     if code or failed or incomplete or attention:  # never a green line over a failing exit code
         counts = [f"{len(failed)} could not be started"] if failed else []
@@ -1101,7 +1152,10 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             prefix = "was already running; " if mount in adopted else ""
             print(f"  {mount}: {prefix}{describe_scrub(status.scrubs.get(mount))}")
     for mount in attention:
-        print(f"  {mount}: {RED}skipped by -d, but it has a problem: see the table above{RESET}")
+        if mount in skipped.problems:
+            print(f"  {mount}: {RED}skipped by -d, but it has a problem: see the table above{RESET}")
+        else:
+            print(f"  {mount}: {YELLOW}skipped by -d, but it could not be checked: see the notes above{RESET}")
     return code
 
 def watch_filesystems(filesystems, args, screen, skipped=None, skipped_filesystems=()):
