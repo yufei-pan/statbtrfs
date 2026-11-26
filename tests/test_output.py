@@ -141,6 +141,15 @@ def test_a_scrub_status_that_could_not_be_read_is_noted_with_what_was_said(monke
     assert f"Could not read the scrub status of /mnt/a{said}." in capsys.readouterr().out
 
 
+def test_device_stats_that_lack_a_missing_devices_counters_are_noted(monkeypatch, capsys):
+    # A degraded mount (show counts the device as missing) whose missing device's query failed: the missing device
+    # counts among the filesystem's devices.
+    stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/b047/nodes/a2: No such device"]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
+    assert _run(monkeypatch, []) == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
+    assert "Could not read the device stats of 1 of the 2 devices of /mnt/a: ERROR:" in capsys.readouterr().out
+
+
 # A reply with the counters of some devices only: the others' query failed. What was read is shown and counts.
 @pytest.mark.parametrize("stats_b, code", [(STATS_ZERO, statbtrfs.EXIT_FAILURE),
                                            (STATS_NONZERO_SDA, statbtrfs.EXIT_PROBLEMS)], ids=["zero", "errors"])
