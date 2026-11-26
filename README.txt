@@ -48,8 +48,8 @@ Upgrading to 0.47 from 0.46:
     said "Could not start scrub on <mount>: sudo: a terminal is required to read the password …". With nothing
     remembered (sudo set to ask every time, a background run that could not ask) it says "… a password is required",
     also for a sudo that signs in with no question, which 0.46 started there (and then could not read: exit 2).
-  - With no terminal (cron, ssh, mssh) through that sudo, statbtrfs runs the first `btrfs filesystem show` it needs
-    through plain sudo once. Where it fails, every command runs as `sudo -n`: a sudo that wants a password counts
+  - With no terminal (cron, ssh, mssh) through that sudo, statbtrfs first runs `btrfs filesystem show` on the first
+    btrfs mount through plain sudo, to decide. Where it fails, every command runs as `sudo -n`: a sudo that wants a password counts
     one failed login per run with pam_faillock, where 0.46 counted one per command (sudo 1.9.9 still counts each).
     Where it runs (NOPASSWD, a sign-in with no question, an askpass helper), the commands run as before, and a
     command that sudo then refuses (a password for `btrfs scrub start` only) counts a failed login each, as in 0.46.
