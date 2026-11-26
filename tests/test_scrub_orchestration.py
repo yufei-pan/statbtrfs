@@ -93,7 +93,7 @@ def test_run_detached_starts_in_a_group_of_its_own_and_in_the_terminals_session_
         monkeypatch, use_sudo, terminal, plain, prefix, own_group):
     # Through sudo on a terminal the start stays in the terminal's session, where sudo finds the password it remembers
     # per terminal, in a process group of its own as multiCMD's commands are, and so as `sudo -n` as they are. Run as
-    # root, or with no terminal (where acquire_root's `sudo -l` decides between plain sudo and `sudo -n`), it gets a
+    # root, or with no terminal (where acquire_root's probe decides between plain sudo and `sudo -n`), it gets a
     # session of its own, away from the terminal's hangup, as in 0.46.
     monkeypatch.setattr(statbtrfs, "USE_SUDO", use_sudo)
     monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", plain)
@@ -143,9 +143,10 @@ with open(record, 'a') as f:
 
 _LEADER = """
 import fcntl, os, signal, sys, termios, time
-signal.signal(signal.SIGINT, signal.SIG_IGN)   # the terminal's Ctrl-C is for the scrub to miss
-signal.signal(signal.SIGHUP, signal.SIG_DFL)   # and its hangup ends the leader, as it ends a shell
 sys.path.insert(0, sys.argv[1])
+# the terminal's Ctrl-C is for the scrub to miss; the leader, in the foreground group, records that it got it
+signal.signal(signal.SIGINT, lambda *a: open(sys.argv[4] + '.sigint', 'w').write('x'))
+signal.signal(signal.SIGHUP, signal.SIG_DFL)   # and its hangup ends the leader, as it ends a shell
 import statbtrfs
 fcntl.ioctl(os.open(sys.argv[2], os.O_RDWR | os.O_NOCTTY), termios.TIOCSCTTY, 0)  # a session leader: now our terminal
 statbtrfs.USE_SUDO = True
@@ -189,6 +190,7 @@ def test_a_scrub_started_in_the_terminals_session_gets_neither_its_ctrl_c_nor_it
         time.sleep(0.05)
     lines = record.read_text().splitlines()
     assert leader.returncode == -signal.SIGHUP
+    assert (tmp_path / "scrub.sigint").exists()              # positive control: the Ctrl-C reached the foreground group
     where = dict(field.split("=") for field in lines[0].split()[1:])
     assert int(where["sid"]) == leader.pid                  # the terminal's session, so sudo finds its password
     assert int(where["pgid"]) not in (leader.pid, int(where["foreground"]))  # a group of its own, not the foreground
