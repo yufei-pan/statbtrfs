@@ -8,6 +8,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### statbtrfs 0.47 (no written plan: the entries of kind "deferred" revisited at 0.47 in docs/limitations.md)
+- **The build of all of them** (the rows below, and the two device-stats and `-d` entries revisited at 0.47). State: building (b047, feat/047 from main 11925b8, 2026-11-26).
 - **A refused sudo at a poll says "Could not fetch complete info" with no reason** (plan: the reply's last line in the note, as the cancel does). State: not started. From: 0.46's final review (2026-11-23), a deferral, not asked.
 - **Through the per-command fallback, `-s` starts no scrub when sudo wants a password for btrfs** (`run_detached`'s new session has no terminal, so sudo cannot find the password it remembers per terminal; 0.45 failed too, with another message). State: not started. From: 0.46's build (2026-11-23), a deferral, not asked.
 
