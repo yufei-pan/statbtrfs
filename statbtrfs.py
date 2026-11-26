@@ -315,8 +315,8 @@ class Screen:
 
 # Prefix each btrfs command with sudo. Set by acquire_root() for the per-command fallback.
 USE_SUDO = os.geteuid() != 0
-# Whether that sudo runs plain (not `sudo -n`) where statbtrfs has no terminal: acquire_root's plain `sudo -l` decides.
-# Library callers that never call it keep plain sudo there.
+# Whether that sudo runs plain (not `sudo -n`) where statbtrfs has no terminal: acquire_root's plain
+# `sudo btrfs --version` decides. Library callers that never call it keep plain sudo there.
 _PLAIN_SUDO_WITHOUT_TERMINAL = True
 MAX_PARALLEL_COMMANDS = 32
 
@@ -350,10 +350,11 @@ def acquire_root(argv):
     if not _has_terminal():
         # No terminal (cron, ssh without -t, mssh): plain sudo can't ask, and where it wants a password PAM counts each
         # refusal as a failed login (pam_faillock locks the account for it); `sudo -n` counts none, but also refuses a
-        # sudo that signs in with no question (an ssh agent, Kerberos) or asks an askpass helper. One plain `sudo -l`
-        # decides for the run: where it lists (it signed in, or needed no password), every command runs as plain sudo,
-        # as before; where it can't (one counted failure), as `sudo -n`.
-        _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, '-l'], stdout=subprocess.DEVNULL,
+        # sudo that signs in with no question (an ssh agent, Kerberos) or asks an askpass helper. One plain sudo of a
+        # btrfs command that changes nothing decides for the run: where it runs btrfs (NOPASSWD, a sign-in with no
+        # question, an askpass helper), every command runs as plain sudo, as before; where it can't (one counted
+        # failure), as `sudo -n`.
+        _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, 'btrfs', '--version'], stdout=subprocess.DEVNULL,
                                                       stderr=subprocess.DEVNULL) == 0
 
 def _stdin_is_terminal():
@@ -393,7 +394,7 @@ def _as_root(command):
     With no terminal plain sudo can't stop at a terminal prompt: it asks an askpass helper if one is set (and waits for
     it), else it fails by itself; `-n` would refuse, before it tries, a sudo that authenticates without a question (a
     PAM ssh agent or Kerberos) or asks the helper. But PAM counts each refusal of plain sudo as a failed login, so
-    there it runs plain only where acquire_root's plain `sudo -l` could list (_PLAIN_SUDO_WITHOUT_TERMINAL)."""
+    there it runs plain only where acquire_root's plain `sudo btrfs --version` ran (_PLAIN_SUDO_WITHOUT_TERMINAL)."""
     if not USE_SUDO:
         return command
     return ['sudo'] + ([] if _PLAIN_SUDO_WITHOUT_TERMINAL and not _has_terminal() else ['-n']) + command
