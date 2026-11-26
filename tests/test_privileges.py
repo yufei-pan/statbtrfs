@@ -131,7 +131,8 @@ def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, term
 @pytest.mark.parametrize("runs, prefix", [(0, ["sudo"]), (1, ["sudo", "-n"])], ids=["signs-in", "cannot"])
 def test_with_no_terminal_one_plain_sudo_decides_how_the_commands_run(monkeypatch, non_root, runs, prefix):
     # cron, `ssh host statbtrfs`, mssh, and sudo may not run statbtrfs: one plain `sudo btrfs filesystem show <first
-    # mount>`, the first command the run makes anyway (a rule that lists btrfs's subcommands refuses `btrfs --version`).
+    # mount>`, an extra run of the command the run makes first (a rule that lists btrfs's subcommands refuses
+    # `btrfs --version`).
     # Where it runs (NOPASSWD, a sign-in with no question or through an askpass helper), each command runs as plain
     # sudo, as in 0.46; where it can't, as `sudo -n`, whose refusal PAM does not count as a failed login (plain sudo's
     # it does).
