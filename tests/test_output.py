@@ -150,7 +150,7 @@ def test_device_stats_that_lack_a_missing_devices_counters_are_noted(monkeypatch
                                            "Operation not permitted"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
     assert _run(monkeypatch, []) == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
-    assert ("Could not read the device stats of every device of /mnt/a: ERROR: device stats ioctl failed on "
+    assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on "
             "/tmp/sample/nodes/a2: Operation not permitted.") in capsys.readouterr().out
 
 
@@ -179,7 +179,7 @@ def test_device_stats_of_some_devices_only_are_noted(monkeypatch, capsys, stats_
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == code
-    assert ("Could not read the device stats of every device of /mnt/a: ERROR: device stats ioctl failed on "
+    assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on "
             "/dev/sdb1: Operation not permitted." in capsys.readouterr().out)
     counts = [statbtrfs.color_error_count(n) for n in (0, 3, 0, 12, 1)] if stats_b is STATS_NONZERO_SDA else \
         [statbtrfs.color_error_count(0)] * 5

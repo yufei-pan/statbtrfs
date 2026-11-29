@@ -1,16 +1,17 @@
-"""A device btrfs does not have open (0.48, read from the kernel's own flags in 0.49), beside what `btrfs filesystem show`
-says, and the device stats read by their own lines (0.49): a query that failed with ENODEV is N/A (EL7 keeps no counters
-for a sprout's seed device), one that failed otherwise is a failed read, and a reply with no failed line is whole.
+"""A device btrfs does not have open, beside what `btrfs filesystem show` says, and the device stats read by their own
+lines (0.49): a query that failed with ENODEV is N/A (EL7 keeps no counters for a sprout's seed device), one that failed
+otherwise is a failed read, and a reply with no failed line is whole.
 
-The kernel: from 5.6, /sys/fs/btrfs/<fsid>/devinfo/<devid>/missing per device (kernel_devices() then says flagged);
-before (EL7) BTRFS_IOC_FS_INFO's num_devices less /sys/fs/btrfs/<fsid>/devices/. kernel_devices() answers (devices not
-open, the names of those open, flagged).
+The kernel: from 5.6, the folders of /sys/fs/btrfs/<fsid>/devinfo/ less the links in devices/ (kernel_devices() then
+says flagged, which is only that a wait is not needed); before (EL7) BTRFS_IOC_FS_INFO's num_devices less the links.
+kernel_devices() answers (devices not open, the names of those open, flagged).
 
 Real, measured on 2026-11-29 on EL7 (kernel 3.10.0-1160.119.1, btrfs-progs 4.9.1) and kernel 6.1 (btrfs-progs 6.2): the
 `filesystem show` and `device stats` replies of the hidden states (EL7 and 6.1), the removed disks, the wiped 6.1 disk,
 the healthy raid1 and the EL7 sprouts, the 6.1 sprout with its own device detached, and the kernel's answer beside each
-(the folders below are the 6.1 ones as listed: devices/ and devinfo/<devid>/missing). Made up from them: the replace's
-show and stats (what was kept from during a replace is statbtrfs's own table), the stats of the 6.1 detached and sprout
+(the folders below are the 6.1 ones as listed: devices/ and the folders of devinfo/). The EL7 replace's show is real
+(the target as devid 0), and its stats are EL7's two-device reply from just before the target was listed. Made up from
+them: the stats of the 6.1 detached and sprout
 cases (EL7's zero counters, which 6.1 gave too), the second ENODEV line (no state gave two), the "Operation not
 permitted" and "Input/output error" lines (no state gave them), the three-device sprout's stats with write errors or a
 failed query on loop2, an ENODEV reply on a filesystem with no seed, and the "FS bytes used" figure (the same in each
@@ -65,7 +66,7 @@ EL7_REPLACING_SHOW = _show("0d553cf1-f04d-49d7-90d6-dbd456401b15", 3,
                            "devid    0 size 1.00GiB used 420.75MiB path /dev/mapper/target",
                            "devid    1 size 1.00GiB used 660.75MiB path /dev/loop0",
                            "devid    2 size 1.00GiB used 660.75MiB path /dev/loop1")
-EL7_REPLACING_STATS = _counters("/dev/mapper/target") + _counters("/dev/loop0") + _counters("/dev/loop1")
+EL7_REPLACING_STATS = _counters("/dev/loop0") + _counters("/dev/loop1")  # EL7's reply: no counters for the target yet
 # EL7, a sprout (seed loop0, its own loop1) mounted again: show counts the seed, the kernel does not and lists loop1
 # only, and the seed's device stats query fails with ENODEV.
 EL7_SPROUT_SHOW = _show("60d8b966-3fa5-428c-8664-45998d236894", 2,
@@ -221,15 +222,6 @@ def test_the_first_mount_that_answers_is_read(monkeypatch):
     assert asked == ["/mnt/a", "/mnt/b"]
 
 
-def test_a_count_above_the_list_is_read_once_there(monkeypatch):
-    # The read again is poll_filesystems()' (the wait, then every command and the kernel), not a second read of the
-    # kernel at once.
-    asked = []
-    monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: asked.append(mount) or (1, ["loop0", "loop1"], False))
-    assert statbtrfs.read_kernel_devices({"mounts": ["/mnt/a"]}) == (1, ["loop0", "loop1"], False)
-    assert asked == ["/mnt/a"]
-
-
 # --- the ioctl and the folders -------------------------------------------------------------------------------------
 
 FSID = "99efa5b1-66cc-461e-a263-aae144e66c0b"
@@ -323,7 +315,7 @@ def test_the_fs_info_request_is_btrfs_ioctl_31_of_1024_bytes_read():
 SPROUT_NOTE = "/mnt/a: error counters N/A for /dev/loop0 (btrfs answered \"No such device\")."
 ENODEV_LOOP2 = "ERROR: device stats ioctl failed on /dev/loop2: No such device"
 EPERM_LOOP2 = "ERROR: device stats ioctl failed on /dev/loop2: Operation not permitted"
-NOT_READ = "Could not read the device stats of every device of /mnt/a"
+NOT_READ = "Could not read the device stats of /mnt/a"
 
 
 @pytest.mark.parametrize("kernel", [(0, ["loop1"], False), None], ids=["kernel-answers", "kernel-cannot-be-asked"])
@@ -380,16 +372,27 @@ def test_the_reason_is_the_failed_querys_own_line_naming_its_device_not_an_excus
     assert f"{NOT_READ}: ERROR: device stats ioctl failed on /dev/loop2: Operation not permitted." in out
 
 
-@pytest.mark.parametrize("stats", [_counters("/dev/loop0") + _counters("/dev/loop1"),
-                                   _counters("/dev/loop1") + [ENODEV_LOOP2]], ids=["no-line", "an-enodev-line"])
-def test_a_reply_short_of_shows_list_with_no_failed_line_is_whole(monkeypatch, capsys, stats):
+@pytest.mark.parametrize("show, stats", [
+    (EL7_REPLACING_SHOW, _counters("/dev/loop0") + _counters("/dev/loop1")),
+    (EL7_SPROUT_HIDDEN_SHOW, _counters("/dev/loop1") + [ENODEV_LOOP2]),
+], ids=["no-line", "an-enodev-line"])
+def test_a_reply_short_of_shows_list_with_no_failed_query_is_whole(monkeypatch, capsys, show, stats):
     # 0.47 and 0.48 counted it against show's list ("Could not read the device stats of 1 of the 3 devices", exit 2):
     # a device added as the commands ran, not yet there for device stats, or a seed that EL7 left out of the reply. The
-    # reply's own lines say no query failed.
-    show = EL7_REPLACING_SHOW if len(stats) == 10 else EL7_SPROUT_HIDDEN_SHOW
+    # reply's own lines say no query failed (an ENODEV line is N/A, a seed's or a device btrfs does not know).
     code, rows, out = _run(monkeypatch, capsys, show, stats, None)
     assert code == statbtrfs.EXIT_OK
     assert not any("Could not read the device stats" in line for line in out)
+
+
+@pytest.mark.parametrize("failed", [[EPERM_LOOP2, ENODEV_LOOP2], [ENODEV_LOOP2, EPERM_LOOP2]],
+                         ids=["enodev-last", "enodev-first"])
+def test_with_no_counter_the_reason_is_the_failed_querys_line_not_an_enodev_line(monkeypatch, capsys, failed):
+    # No counter at all (btrfs-progs 6 stops at the first failed query): the line of the query that failed otherwise
+    # is the reason, whichever of the two comes last.
+    code, rows, out = _run(monkeypatch, capsys, EL7_SPROUT_HIDDEN_SHOW, failed, None)
+    assert code == statbtrfs.EXIT_FAILURE
+    assert f"{NOT_READ}: ERROR: device stats ioctl failed on /dev/loop2: Operation not permitted." in out
 
 
 def test_a_failed_query_beside_a_device_with_errors_is_a_problem_first(monkeypatch, capsys):

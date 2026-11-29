@@ -1011,16 +1011,13 @@ def build_status(polled):
             notes.append(f"{mounts}: error counters N/A for {', '.join(no_counters)} "
                          f"(btrfs answered \"No such device\").")
         scrub_data = parse_scrub_status(scrub_output)
-        if not err_dict:
+        failed = parse_stats_failures(device_stats)
+        if not err_dict or failed:
             # btrfs prints a counter per device, so a reply with none (sudo refused this command, or btrfs failed)
-            # says nothing about errors: not "0 errors".
-            notes.append(f"{YELLOW}Could not read the device stats of {mounts}{_because(device_stats)}.{RESET}")
-            failures.append(first)
-        elif parse_stats_failures(device_stats):
-            # A query btrfs says failed otherwise (its own line, naming the device): the counters shown are the others'.
-            # The reason is that line, not the reply's last line, which can be a counter or an N/A one.
-            notes.append(f"{YELLOW}Could not read the device stats of every device of "
-                         f"{mounts}{_because(parse_stats_failures(device_stats))}.{RESET}")
+            # says nothing about errors: not "0 errors". A query btrfs says failed otherwise has its own line, naming
+            # the device (the counters shown are the others'): that line is the reason, not the reply's last line,
+            # which can be a counter or an N/A one.
+            notes.append(f"{YELLOW}Could not read the device stats of {mounts}{_because(failed or device_stats)}.{RESET}")
             failures.append(first)
         scrubs[first] = scrub_data
         if scrub_data["scrub_status"] == "running":
