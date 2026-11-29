@@ -76,7 +76,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   statbtrfs does, over and over, through 100 replace starts per setup: the kernel's count was above its list for a median
   of 1.2 ms on EL7 (kernel 3.10.0-1160.119.1) and 0.9 ms on kernel 6.1, and at most 7.3 and 1.5 ms on an idle
   filesystem. Under write load the longest on EL7 was 85 ms, and 150 ms with 10 ms of delay on every write of the disks;
-  6.1 stayed at 2.6 ms.
+  6.1 stayed at 2.6 ms. With statbtrfs itself run 1825 times beside 80 replace starts under that load on EL7, 8 runs
+  said "1 missing" and exited 1; one of them also said "Could not read the device stats of 1 of the 3 devices" (device
+  stats ran before the target existed, `filesystem show` after: the commands run side by side, a few milliseconds
+  apart). A device added or removed as the commands run can give that note alone (not measured).
 - Why: the kernel adds the target to its device count first and links it into its list of open devices later (on EL7
   after a transaction commit, which write load stretches). statbtrfs's read again comes microseconds later, so it covers
   neither. No tell in what statbtrfs reads is exact: `btrfs filesystem show` is read before the kernel's count and can
@@ -84,5 +87,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   delay every run for an event that happens once per replace.
 - Plan: for 0.49, read the kernel's count before `btrfs filesystem show`, and when show lists a device with devid 0 (the
   replace target) that the kernel's list does not hold, take it off the count; measure it through replace starts, a
-  cancelled replace and a finished one first.
+  cancelled replace and a finished one first. For the device stats note, read the three commands again once when show
+  and device stats disagree on the number of devices, as a scrub status that could not be read is (lesson 0.41).
 - Revisit when: 0.49.
