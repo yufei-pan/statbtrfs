@@ -41,6 +41,10 @@ Known limitations (see docs/limitations.md):
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
 
+Deferred to 0.48 (see docs/limitations.md):
+  - A filesystem mounted `-o degraded` with no reboot since it was last mounted whole can show a missing device as
+    present and exit 0 (seen on EL7 after a device is wiped or replaced by a blank disk at the same name).
+
 Upgrading to 0.47 from 0.46:
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
