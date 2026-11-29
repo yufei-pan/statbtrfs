@@ -952,9 +952,11 @@ def build_status(polled):
                 missing = count - len(opened)
                 notes.append(f"{RED}{mounts}: btrfs has {len(opened)} of its {count} devices open "
                              f"({', '.join(opened) or 'none'}).{RESET}")
-            # show's count less the kernel's is the number of seed devices: a query failed with ENODEV, up to that
-            # many, is a seed's, whose counters the kernel does not keep
-            seeds = parse_stats_enodev(device_stats)[:max(0, parse_show_total(filesystem_show) - count)]
+            # show's count less the kernel's is the number of seed devices: queries failed with ENODEV, as many as
+            # that or fewer, are seeds', whose counters the kernel does not keep (more: which are seeds is not known)
+            seeds = parse_stats_enodev(device_stats)
+            if len(seeds) > parse_show_total(filesystem_show) - count:
+                seeds = []
             if seeds:
                 notes.append(f"{mounts}: error counters N/A for the seed device {', '.join(seeds)} (this kernel keeps "
                              f"none).")
