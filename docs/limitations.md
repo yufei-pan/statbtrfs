@@ -52,3 +52,19 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   statbtrfs as root avoids it.
 - Revisit when: an operator hits it on a setup where statbtrfs can't run as root.
 - Approved: 2026-11-08, the user chose "Approve (Recommended)".
+
+### A device btrfs no longer has open can be shown present
+- Kind: deferred (0.48)
+- What the operator sees: a filesystem mounted `-o degraded` while the kernel still remembers the missing device by its
+  old path, with no reboot or btrfs module reload since it was last mounted whole, is shown with every device and no
+  "missing", exit 0. Measured 2026-11-29 on EL7 (kernel 3.10.0-1160.119.1, btrfs-progs 4.9.1) with a device wiped, or
+  replaced by a blank disk at the same name, then a degraded mount; on kernel 6.1 (btrfs-progs 6.2) only with a loop
+  device detached and its node still there. btrfs runs without that device: a scrub then ends aborted, and statbtrfs
+  says to resume it. After a reboot statbtrfs shows "1 missing" and exits 1. 0.46 the same.
+- Why: statbtrfs counts missing devices from `btrfs filesystem show`, which in this state lists the device by its
+  remembered path; the kernel's own list of the devices it has open for the filesystem (`/sys/fs/btrfs/<uuid>/devices/`)
+  leaves it out.
+- Plan: count the devices that list lacks against `Total devices` as missing (no extra command); check seed and sprout
+  filesystems, and a device that failed while mounted (on 6.1 that list still holds it, where `filesystem show` marks it
+  missing, so the two counts add up).
+- Revisit when: 0.48.
