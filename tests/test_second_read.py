@@ -238,12 +238,54 @@ def test_a_stats_reply_shorter_than_shows_list_with_no_failed_line_is_read_once_
     assert run.out == ["TABLE"]
 
 
-def test_a_refused_command_is_not_asked_again(monkeypatch, capsys):
-    # A reply btrfs did not write (no counter, no line of its own): sudo refused it, and each refusal can count as a
-    # failed login. It is a failed read at once.
-    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, ["sudo: a password is required"], OPEN)]})
+def _behind_sudo(monkeypatch):
+    """Each btrfs command runs through sudo (the per-command fallback)."""
+    monkeypatch.setattr(statbtrfs, "acquire_root", lambda argv: None)
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", True)
+
+
+# EL7, btrfs-progs 4.9.1 aborted before it printed a counter (glibc's lines cut after the backtrace).
+STATS_ABORTED_EARLY = [
+    "*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000caa080 ***",
+    "======= Backtrace: =========",
+    "/lib64/libc.so.6(+0x7f474)[0x7f45608e5474]",
+    "/lib64/libc.so.6(+0x8156b)[0x7f45608e756b]",
+    "/lib64/libc.so.6(closedir+0xd)[0x7f4560926f7d]",
+    "btrfs(get_fs_info+0x268)[0x4671c8]",
+]
+
+
+@pytest.mark.parametrize("stats", [["sudo: a password is required"], STATS_ABORTED_EARLY],
+                         ids=["refused", "aborted-before-a-counter"])
+def test_behind_sudo_a_reply_with_no_line_of_btrfs_is_not_asked_again(monkeypatch, capsys, stats):
+    # A reply with no counter and no failed query's line can be sudo's refusal, and each refusal can count as a failed
+    # login: it is a failed read at once (a 4.9.1 abort before its first counter too, as in 0.46).
+    _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, OPEN), HEALTHY]})
     assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_FAILURE, 1, [])
-    assert "Could not read the device stats of /mnt/a: sudo: a password is required." in run.out
+    assert f"Could not read the device stats of /mnt/a: {stats[-1].rstrip('.')}." in run.out
+
+
+@pytest.mark.parametrize("moment", ["6.1-stats-stopped-at-a-replace-target", "el7-btrfs-progs-aborted"])
+def test_behind_sudo_a_moment_btrfs_answered_is_read_again(monkeypatch, capsys, moment):
+    _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [MOMENTS[moment][0], HEALTHY]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
+    assert _clean(run), run.out
+
+
+@pytest.mark.parametrize("stats", [STATS_ABORTED_EARLY, []], ids=["aborted-before-a-counter", "empty"])
+def test_run_as_root_any_reply_that_is_not_counters_only_is_read_again(monkeypatch, capsys, stats):
+    # No sudo to refuse it: the reply is btrfs's, and a 4.9.1 abort is a moment.
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, OPEN), HEALTHY]})
+    assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_OK, 2, []), run.out
+    assert _clean(run), run.out
+
+
+def test_run_as_root_a_failure_that_stays_is_counted_after_one_more_read(monkeypatch, capsys):
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, STATS_ABORTED_EARLY, OPEN)]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2)
+    assert "Could not read the device stats of /mnt/a: btrfs(get_fs_info+0x268)[0x4671c8]." in run.out
 
 
 def test_the_second_read_reads_everything_again_and_keeps_it_whole(monkeypatch, capsys):

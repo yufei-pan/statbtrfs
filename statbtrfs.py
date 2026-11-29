@@ -916,14 +916,15 @@ def poll_filesystems(filesystems):
 KERNEL_SETTLE_SECONDS = 0.5
 
 def _devices_unclear(entry):
-    """Whether a poll_once() entry says a device is missing (`filesystem show` or the kernel), or btrfs answered its
-    `device stats` (a counter, or its own line for a failed query) with a line that is not a counter. A reply btrfs
-    did not write (sudo refused the command) is not asked again: each refusal can count as a failed login."""
+    """Whether a poll_once() entry says a device is missing (`filesystem show` or the kernel), or its `device stats`
+    reply is not counters only. Behind the per-command sudo fallback only a reply btrfs answered counts (a counter, or
+    its own line for a failed query): one with neither can be sudo's refusal, and each refusal can count as a failed
+    login. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only)."""
     _fs, show, stats, _scrub, _forced, kernel = entry
     lines = [line for line in stats if line.strip()]
-    answered = any(_STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line) for line in lines)
-    return bool(parse_show_info(show)[3] or (kernel is not None and kernel[0])
-                or (answered and not all(_STATS_COUNTER_RX.match(line) for line in lines)))
+    answered = not USE_SUDO or any(_STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line) for line in lines)
+    counters_only = bool(lines) and all(_STATS_COUNTER_RX.match(line) for line in lines)
+    return bool(parse_show_info(show)[3] or (kernel is not None and kernel[0]) or (answered and not counters_only))
 
 def _kernel_counts_more(entry):
     """Whether the kernel's count (num_devices less its list, not its flags) has more devices missing than show."""
