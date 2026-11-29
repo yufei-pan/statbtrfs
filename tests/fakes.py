@@ -90,27 +90,27 @@ STATS_MULTI_DEVICE = [
 
 # Real btrfs-progs 4.9.1 (EL7) for a device mounted by a path that holds a space (two counts made non-zero).
 SHOW_SPACE_PATH = [
-    "Label: 'b047b'  uuid: 17102333-c658-4e48-9122-36cd985e66c4",
+    "Label: 'sampleb'  uuid: 17102333-c658-4e48-9122-36cd985e66c4",
     "\tTotal devices 1 FS bytes used 128.00KiB",
-    "\tdevid    1 size 1.00GiB used 126.38MiB path /tmp/b047/dev dir/b047 b",
+    "\tdevid    1 size 1.00GiB used 126.38MiB path /tmp/sample/dev dir/sample b",
 ]
 STATS_SPACE_PATH = [
-    "[/tmp/b047/dev dir/b047 b].write_io_errs    0",
-    "[/tmp/b047/dev dir/b047 b].read_io_errs     4",
-    "[/tmp/b047/dev dir/b047 b].flush_io_errs    0",
-    "[/tmp/b047/dev dir/b047 b].corruption_errs  2",
-    "[/tmp/b047/dev dir/b047 b].generation_errs  0",
+    "[/tmp/sample/dev dir/sample b].write_io_errs    0",
+    "[/tmp/sample/dev dir/sample b].read_io_errs     4",
+    "[/tmp/sample/dev dir/sample b].flush_io_errs    0",
+    "[/tmp/sample/dev dir/sample b].corruption_errs  2",
+    "[/tmp/sample/dev dir/sample b].generation_errs  0",
 ]
 
 # Real btrfs-progs 4.9.1, a raid1 mounted -o degraded whose devid 2 cannot be opened: show leaves it out and says so,
 # and stats still lists it, by the path it last had.
 SHOW_DEGRADED_OLD_REAL = [
-    "Label: 'b047a'  uuid: f3ebd532-2ec7-47fa-b47a-7fcd97786a63",
+    "Label: 'samplea'  uuid: f3ebd532-2ec7-47fa-b47a-7fcd97786a63",
     "\tTotal devices 2 FS bytes used 20.28MiB",
-    "\tdevid    1 size 1.00GiB used 212.75MiB path /tmp/b047/nodes/a1",
+    "\tdevid    1 size 1.00GiB used 212.75MiB path /tmp/sample/nodes/a1",
     "\t*** Some devices missing",
 ]
-STATS_DEGRADED_OLD_REAL = [f"[/tmp/b047/nodes/a{n}].{name:<16} 0" for n in (1, 2) for name in
+STATS_DEGRADED_OLD_REAL = [f"[/tmp/sample/nodes/a{n}].{name:<16} 0" for n in (1, 2) for name in
                            ("write_io_errs", "read_io_errs", "flush_io_errs", "corruption_errs", "generation_errs")]
 
 def make_stats(*devices):

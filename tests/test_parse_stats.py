@@ -51,4 +51,4 @@ def test_parse_device_stats_reads_a_device_path_with_a_space():
     # Real btrfs-progs 4.9.1 output: a whitespace split gives three fields, which 0.46 skipped as no counter.
     d, devices = statbtrfs.parse_device_stats(STATS_SPACE_PATH)
     assert d == {"write_io_errs": 0, "read_io_errs": 4, "flush_io_errs": 0, "corruption_errs": 2, "generation_errs": 0}
-    assert devices == {"/tmp/b047/dev dir/b047 b"}
+    assert devices == {"/tmp/sample/dev dir/sample b"}

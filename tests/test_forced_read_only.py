@@ -48,39 +48,39 @@ def _status(monkeypatch, *mounts):
 
 # --- reading mountinfo --------------------------------------------------------
 
-# Real /proc/self/mountinfo, EL7 (3.10.0-1160.119.1), a filesystem with a subvolume mount, on VM 902.
+# Real /proc/self/mountinfo, EL7 (3.10.0-1160.119.1), a filesystem with a subvolume mount.
 REAL_HEALTHY = [
-    "85 40 0:39 / /root/sb043/a rw,relatime shared:67 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b rw,relatime shared:69 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a rw,relatime shared:67 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b rw,relatime shared:69 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 # The device swapped for dm-error, a write and sync: "error ... in cleanup_transaction: errno=-5 IO failure".
 REAL_FORCED = [
-    "85 40 0:39 / /root/sb043/a rw,relatime shared:67 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b rw,relatime shared:69 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a rw,relatime shared:67 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b rw,relatime shared:69 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 # mount -o ro.
 REAL_MOUNTED_RO = [
-    "85 40 0:39 / /root/sb043/a ro,relatime shared:67 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=5,subvol=/",
+    "85 40 0:39 / /root/sample/a ro,relatime shared:67 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=5,subvol=/",
 ]
 # A subvolume mounted -o ro beside a read-write mount of the same filesystem.
 REAL_ONE_MOUNT_RO = [
-    "85 40 0:39 / /root/sb043/a rw,relatime shared:67 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b ro,relatime shared:69 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a rw,relatime shared:67 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b ro,relatime shared:69 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 # `mount -o remount,ro` of one of two mounts: the other keeps rw on a read-only filesystem, as when forced, so
 # it is a candidate; BTRFS_IOC_START_SYNC then tells (EL7: success here, EROFS on a forced one).
 REAL_REMOUNTED_RO_BESIDE = [
-    "85 40 0:39 / /root/sb043/a ro,relatime shared:67 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b rw,relatime shared:69 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a ro,relatime shared:67 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b rw,relatime shared:69 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 
 
 @pytest.mark.parametrize("lines, forced", [
     (REAL_HEALTHY, set()),
-    (REAL_FORCED, {"/root/sb043/a", "/root/sb043/b"}),
+    (REAL_FORCED, {"/root/sample/a", "/root/sample/b"}),
     (REAL_MOUNTED_RO, set()),
     (REAL_ONE_MOUNT_RO, set()),
-    (REAL_REMOUNTED_RO_BESIDE, {"/root/sb043/b"}),
+    (REAL_REMOUNTED_RO_BESIDE, {"/root/sample/b"}),
 ], ids=["healthy", "forced", "mounted-ro", "one-mount-ro", "remounted-ro-beside"])
 def test_forced_read_only_on_real_el7_mountinfo(lines, forced):
     assert statbtrfs.parse_forced_read_only(lines) == forced

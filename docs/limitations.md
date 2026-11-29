@@ -72,17 +72,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### The last poll of -s and -w is not read again when the devices disagree
 - Kind: deferred (0.49)
 - What the operator sees: the one-shot table, `-d` and `-w`'s first read read again when `btrfs filesystem show`,
-  `btrfs device stats` and the kernel's count disagree on a filesystem's devices (README.txt, upgrading to 0.48). The
-  polls of `-s` and `-w` after that do not, and the last of them sets the exit code. If it lands in a device change (a
-  `btrfs replace` start; a device added or removed, on EL7), the run ends with "1 missing" (exit 1) or "Could not read
-  the device stats of N of the M devices" (exit 2) on a healthy filesystem, where 0.46 exits 0. On kernel 6.1, 0.46
-  itself says "Could not read the device stats of <mount>" with exit 2 there (12 of 422 and 20 of 455 one-shot runs
-  beside replace starts), so the last poll is no worse than 0.46 on 6.1.
+  `btrfs device stats` and the kernel's count disagree on a filesystem's devices (README.txt, upgrading to 0.48). No
+  poll of `-s` reads again; `-w`'s polls after its first do not; the last poll of either sets the exit code. If it
+  lands in a device change (a `btrfs replace` start, a device added or removed), the run ends with "1 missing" (exit 1)
+  or "Could not read the device stats of N of the M devices" (exit 2) on a healthy filesystem, where 0.46 exits 0,
+  except beside a replace start on kernel 6.1, where 0.46 itself says "Could not read the device stats of <mount>" with
+  exit 2 (12 of 422 and 20 of 455 one-shot runs).
 - Exposure: one poll per run, and only while a device change takes effect. That window was a median 1.2 ms and at most
-  40 ms under write load, and a median 82 ms and at most 218 ms with 10 ms of delay on every write and three statbtrfs
-  loops beside, on 2 CPUs (EL7, 80 replace starts each). No `-s` or `-w` run was measured beside device changes.
-  One-shot runs back to back beside those starts, without the read again, said "missing" or "Could not read the device
-  stats" in 11 of 572 and 17 of 926 runs on EL7. A test with a made-up last poll shows `-w` exiting 1.
+  85 ms under write load (40, 69 and 85 ms in three passes), and a median 82 ms and at most 218 ms with 10 ms of delay
+  on every write and three statbtrfs loops beside, on 2 CPUs (EL7, 80 to 100 replace starts per pass). No `-s` or `-w`
+  run was measured beside device changes. One-shot runs back to back without the read again said "missing" or "Could
+  not read the device stats" in 11 of 572 and 17 of 926 runs beside replace starts and 115 of 1077 beside device adds
+  and removes on EL7, and 15 of 517 beside adds and removes on 6.1 (0.46: 0 of 523).
 - Why: a read again at every poll of a run that lasts hours would delay each by 1.5 s while a device really is missing
   (the disagreement stays then), and `-s`'s scrub-state logic counts on seeing each poll. For the last poll that does
   not apply, but where the read again belongs is the question 0.49's design check takes, and 0.48 changes no code in
@@ -91,17 +92,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   again when it changed), the read again inside the one read every mode makes (so no mode can skip it), or the devices
   counted from one source. Then `-s` and `-w` are measured beside device changes.
 - Revisit when: 0.49.
-- Noted: 2026-11-29 (a deferral, not asked).
 
 ### -d reads each filesystem it skipped again on its own
 - Kind: deferred (0.49)
 - What the operator sees: `-d` checks the filesystems it skips with one read again each (`check_skipped`), one after
   another. K of them whose devices stay unsettled (a device btrfs does not have open, a device stats query that keeps
   failing) cost 1.5 s each, K x 1.5 s in all, and twice in `-s` and `-w` (at the start and at the end). Each of them
-  has a problem or a failure to show anyway, so no result is wrong; the run is slower. One such filesystem was
-  measured (1.61 to 1.66 s against 0.06 to 0.11 s on EL7); K of them is that figure times K, not measured.
-- Why: the read again was written per filesystem; reading the K together and waiting once is a change in the part
-  every round of 0.48 found its findings in.
+  has a problem or a failure to show anyway, so no result is wrong; the run is slower. One such read again was
+  measured, in a one-shot run (1.61 to 1.66 s against 0.06 to 0.12 s on EL7); K of them were not measured.
+- Why: the read again was written per filesystem; reading the K together with one wait changes which reads go again,
+  which 0.49 looks at anew; 0.48 changes no code there.
 - Plan: 0.49's design check decides the route: the read again of all the unsettled filesystems together, one wait.
 - Revisit when: 0.49.
-- Noted: 2026-11-29 (a deferral, not asked).

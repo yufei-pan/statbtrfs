@@ -632,7 +632,7 @@ def format_device_path(device_path, missing):
 
 # `btrfs device stats` prints `[<device>].<counter> <count>` for each counter of each device of the filesystem, a
 # missing one by its last known path or as devid:<n> (btrfs-progs 4.9.1 and 6.14). A path may hold spaces (measured on
-# EL7: `[/tmp/x/dev dir/b047 b].write_io_errs    0`). A device whose query failed prints no counters: an "ERROR:
+# EL7: `[/tmp/x/dev dir/sample b].write_io_errs    0`). A device whose query failed prints no counters: an "ERROR:
 # device stats ioctl failed on <device>: ..." line on stderr takes their place (4.9.1 goes on with the next device,
 # 6.14 stops).
 _STATS_COUNTER_RX = re.compile(r'^\s*\[(.*)\]\.(\w+)\s+(\d+)\s*$')

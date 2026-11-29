@@ -49,10 +49,10 @@ Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
     complete). statbtrfs asks the kernel for its count and its list of open devices (an ioctl on the mount,
     /sys/fs/btrfs/<fsid>/devices/); where it can't, it counts from `btrfs filesystem show` alone, as before. When
     the commands and the kernel disagree on a filesystem's devices (one is added, removed or replaced as they run),
-    the one-shot table, -d and -w's first read read again, up to 3 times 0.5 s apart, and count the last read. The
-    later polls of -s and -w do not, and the last of them sets the exit code: if it lands in a device change, it can
-    say "1 missing" (exit 1) or "Could not read the device stats" (exit 2) on a healthy filesystem (deferred, see
-    docs/limitations.md). A disagreement that stays (a device that really is not open, a device stats query that
+    the one-shot table, -d and -w's first read read again, up to 3 times 0.5 s apart, and count the last read. No
+    poll of -s reads again; -w's polls after its first do not; the last poll of either sets the exit code: if it
+    lands in a device change, it can say "1 missing" (exit 1) or "Could not read the device stats" (exit 2) on a
+    healthy filesystem (deferred, see docs/limitations.md). A disagreement that stays (a device that really is not open, a device stats query that
     keeps failing, a device stats reply with no counter and a "No such device" line) makes such a read take 1.5 s
     longer. One case is not counted yet (deferred, docs/limitations.md): on kernel 6.1, a sprout's own
     device (a filesystem grown from a seed) that is gone from btrfs but whose node is still in place, a detached
@@ -60,7 +60,8 @@ Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
     session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
-    said "Could not start scrub on <mount>: sudo: a terminal is required to read the password …". With nothing
+    said "Could not start scrub on <mount>: sudo: a terminal is required to read the password …" (sudo 1.9.9's
+    and 1.9.16's text; EL7's sudo 1.8.23 and EL8's 1.9.5 print the lecture line there). With nothing
     remembered (sudo set to ask every time, a background run that could not ask) it says "… a password is required",
     also for a sudo that signs in with no question, which 0.46 started there (and then could not read: exit 2).
   - With no terminal (cron, ssh, mssh) through that sudo, statbtrfs first runs `btrfs filesystem show` on the first
