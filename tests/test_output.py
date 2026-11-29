@@ -167,6 +167,20 @@ def test_a_missing_device_whose_query_failed_with_enodev_is_counted_missing_not_
     assert rows[0][1].endswith(", 1 missing")
 
 
+def test_a_device_whose_query_failed_with_enodev_is_not_missing_or_unread_where_show_lists_it_present(monkeypatch,
+                                                                                                    capsys):
+    # The same reply beside a show that lists the device present: N/A and a note, nothing missing, nothing unread: exit 0.
+    show = make_show(uuid_for(1), "/dev/sda1", "/dev/sdb1")
+    stats = STATS_ZERO[:5] + ["ERROR: device stats ioctl failed on /dev/sdb1: No such device"]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)
+    assert statbtrfs.main() == statbtrfs.EXIT_OK
+    assert "missing" not in rows[0][1]
+
+
 # A reply with the counters of some devices only: the others' query failed. What was read is shown and counts.
 @pytest.mark.parametrize("stats_b, code", [(STATS_ZERO, statbtrfs.EXIT_FAILURE),
                                            (STATS_NONZERO_SDA, statbtrfs.EXIT_PROBLEMS)], ids=["zero", "errors"])

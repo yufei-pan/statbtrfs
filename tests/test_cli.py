@@ -119,12 +119,10 @@ def test_main_table_flags_degraded_filesystem(monkeypatch, capsys):
 
 
 def _subvol_status_map(monkeypatch):
-    # device stats lists every device show does (a filesystem whose commands disagree is read again)
     return _status_map_for_mounts(
         monkeypatch,
         SUBVOL_MOUNT_LINES,
-        {m: (show, make_stats("/dev/sdb", "/dev/sdc") if m == "/mnt/pool" else STATS_ZERO, SCRUB_FINISHED_OK)
-         for m, show in SUBVOL_SHOWS.items()},
+        {m: (show, STATS_ZERO, SCRUB_FINISHED_OK) for m, show in SUBVOL_SHOWS.items()},
     )
 
 

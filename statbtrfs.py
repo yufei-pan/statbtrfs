@@ -972,7 +972,8 @@ def build_status(polled):
     A device is missing as `btrfs filesystem show` or the kernel (polled's last element, read_kernel_devices()) says,
     whichever says more. The device stats are read by their own lines: a device stats query that failed with ENODEV
     (btrfs answered "No such device") has no counters to show, a note, not a failed read; one that failed otherwise is
-    a failed read."""
+    a failed read. When every query answers "No such device", no counter was read at all: a failed read, exit 2 (a
+    row of N/A and the reply's own last line as the reason), as in 0.46."""
     rows, running, notes = [], [], []
     scrubs = {}
     problems, failures = [], []

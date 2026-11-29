@@ -285,6 +285,15 @@ def test_kernel_devices_counts_num_devices_less_the_list_where_there_is_no_devin
     assert real_kernel_devices(str(tmp_path)) == expected
 
 
+def test_the_names_of_the_devices_open_are_sorted_whatever_order_the_folder_lists_them(monkeypatch, tmp_path):
+    folder = _sysfs(monkeypatch, tmp_path, ["loop0", "loop1", "sdb1"], {"1": "0", "2": "0", "3": "0"})
+    _fake_fs_info(monkeypatch, 3)
+    real_listdir = os.listdir
+    monkeypatch.setattr(statbtrfs.os, "listdir",
+                        lambda path: sorted(real_listdir(path), reverse=str(path) == str(folder / "devices")))
+    assert real_kernel_devices(str(tmp_path)) == (0, ["loop0", "loop1", "sdb1"], True)
+
+
 def test_a_link_with_no_folder_yet_or_any_more_is_not_counted_missing_and_never_below_zero(monkeypatch, tmp_path):
     # A device added links first and gets its folder after, a removed one loses its link first: devices/ is read first,
     # so a device that went between the two readings is one link too many, not a device missing.
