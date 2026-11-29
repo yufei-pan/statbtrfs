@@ -30,7 +30,7 @@ def _counters(device, write=0, read=0, flush=0, corruption=0, generation=0):
             f"[{device}].generation_errs  {generation}"]
 
 
-def _show(uuid, total, *devid_lines, label="b048", tail=("",)):
+def _show(uuid, total, *devid_lines, label="test", tail=("",)):
     return [f"Label: '{label}'  uuid: {uuid}", f"\tTotal devices {total} FS bytes used 30.34MiB",
             *[f"\t{line}" for line in devid_lines], *tail]
 
@@ -60,32 +60,32 @@ HEALTHY_SHOW = _show("6db0f9e7-fe69-4555-a768-9472f99f119b", 2,
                      "devid    2 size 1.00GiB used 212.75MiB path /dev/loop1")
 # EL7, btrfs replace of loop1 by a dm device, while it runs: show lists the target as devid 0 and counts it.
 EL7_REPLACING_SHOW = _show("0d553cf1-f04d-49d7-90d6-dbd456401b15", 3,
-                           "devid    0 size 1.00GiB used 420.75MiB path /dev/mapper/b048rep",
+                           "devid    0 size 1.00GiB used 420.75MiB path /dev/mapper/target",
                            "devid    1 size 1.00GiB used 660.75MiB path /dev/loop0",
                            "devid    2 size 1.00GiB used 660.75MiB path /dev/loop1")
-EL7_REPLACING_STATS = _counters("/dev/mapper/b048rep") + _counters("/dev/loop0") + _counters("/dev/loop1")
+EL7_REPLACING_STATS = _counters("/dev/mapper/target") + _counters("/dev/loop0") + _counters("/dev/loop1")
 # EL7, a sprout (seed loop0, its own loop1) mounted again: show counts the seed, the kernel does not and lists loop1
 # only, and the seed's device stats query fails with ENODEV.
 EL7_SPROUT_SHOW = _show("60d8b966-3fa5-428c-8664-45998d236894", 2,
                         "devid    1 size 1.00GiB used 222.38MiB path /dev/loop0",
-                        "devid    2 size 1.00GiB used 288.00MiB path /dev/loop1", label="b048seed")
+                        "devid    2 size 1.00GiB used 288.00MiB path /dev/loop1", label="seed")
 SEED_ENODEV = "ERROR: device stats ioctl failed on /dev/loop0: No such device"
 EL7_SPROUT_STATS = _counters("/dev/loop1") + [SEED_ENODEV]
 # EL7, a sprout whose own device (a dm device switched to the error target) took write errors.
 EL7_SPROUT_ERRORS_SHOW = _show("e6df0953-7030-4943-8f18-633dc7aa26e8", 2,
                                "devid    1 size 1.00GiB used 222.38MiB path /dev/loop0",
-                               "devid    2 size 1.00GiB used 288.00MiB path /dev/mapper/b048sp", label="b048seed")
-EL7_SPROUT_ERRORS_STATS = _counters("/dev/mapper/b048sp", write=16, read=2) + [SEED_ENODEV]
+                               "devid    2 size 1.00GiB used 288.00MiB path /dev/mapper/sprout", label="seed")
+EL7_SPROUT_ERRORS_STATS = _counters("/dev/mapper/sprout", write=16, read=2) + [SEED_ENODEV]
 # EL7, a sprout with two devices of its own in raid1, mounted -o degraded after loop2 was wiped while attached.
 EL7_SPROUT_HIDDEN_SHOW = _show("dba76867-50b3-4c19-b266-2d29851fc719", 3,
                                "devid    1 size 1.00GiB used 0.00B path /dev/loop0",
                                "devid    2 size 1.00GiB used 448.00MiB path /dev/loop1",
-                               "devid    3 size 1.00GiB used 656.00MiB path /dev/loop2", label="b048seed")
+                               "devid    3 size 1.00GiB used 656.00MiB path /dev/loop2", label="seed")
 EL7_SPROUT_HIDDEN_STATS = _counters("/dev/loop1") + _counters("/dev/loop2") + [SEED_ENODEV]
 # 6.1, a sprout mounted again: the kernel lists the seed too, and keeps its counters.
 DEB_SPROUT_SHOW = _show("b249bfa1-30a1-4bf3-a58b-023e5ec8e09c", 2,
                         "devid    1 size 1.00GiB used 222.38MiB path /dev/loop0",
-                        "devid    2 size 1.00GiB used 400.00MiB path /dev/loop1", label="b048seed")
+                        "devid    2 size 1.00GiB used 400.00MiB path /dev/loop1", label="seed")
 
 
 # 6.1, a raid1 mounted -o degraded after devid 2's loop device was wiped while attached: btrfs-progs 6.2 marks the
@@ -96,12 +96,18 @@ DEB_WIPED_SHOW = _show("f4689ec3-4c81-4d1f-ac7a-5b4a56405691", 2,
 DEB_WIPED_STATS = _counters("/dev/loop0") + _counters("devid:2")
 
 
-def _run_polls(monkeypatch, capsys, polls, color="never", argv=(), scrub=SCRUB_NEVER):
+def _run_polls(monkeypatch, capsys, polls, color="never", argv=(), scrub=SCRUB_NEVER, events=None):
     """Run statbtrfs (main()) on /mnt/a. polls are (show, stats, kernel_devices() answer) for the filesystem's first
     read, second read and so on; the last repeats. A read is one batch of btrfs commands with device stats in it, and
-    the kernel asked right after. Returns (exit code, the table rows, the output's lines, the waits between reads)."""
+    the kernel asked right after. Returns (exit code, the table rows, the output's lines, the waits between reads).
+    events, a list, gets "read" and "wait" appended in the order they happen."""
     install_mounts(monkeypatch, statbtrfs, ["/dev/sdx /mnt/a btrfs rw 0 0"])
     reads, waits, rows = [0], [], []
+    events = [] if events is None else events
+
+    def sleep(seconds):
+        waits.append(seconds)
+        events.append("wait")
 
     def poll():
         return polls[min(max(reads[0] - 1, 0), len(polls) - 1)]
@@ -109,6 +115,7 @@ def _run_polls(monkeypatch, capsys, polls, color="never", argv=(), scrub=SCRUB_N
     def execute_commands(commands):
         if any(command[1:3] == ["device", "stats"] for command in commands):
             reads[0] += 1
+            events.append("read")
         show, stats, _ = poll()
         replies = {("btrfs", "filesystem", "show", "/mnt/a"): show, ("btrfs", "device", "stats", "/mnt/a"): stats,
                    ("btrfs", "scrub", "status", "/mnt/a"): scrub}
@@ -116,7 +123,7 @@ def _run_polls(monkeypatch, capsys, polls, color="never", argv=(), scrub=SCRUB_N
 
     monkeypatch.setattr(statbtrfs, "execute_commands", execute_commands)
     monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: poll()[2])
-    monkeypatch.setattr(statbtrfs.time, "sleep", waits.append)
+    monkeypatch.setattr(statbtrfs.time, "sleep", sleep)
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", color, *argv])
     return statbtrfs.main(), rows, capsys.readouterr().out.splitlines(), waits
@@ -352,8 +359,9 @@ def test_parse_stats_failures_gives_the_lines_of_the_queries_that_failed_otherwi
 
 # --- the read again, when show, the device stats and the kernel's count disagree ----------------------------------
 # A device added, removed or replaced as the commands run shows in some of them and not in the others. A replace's start
-# measured on EL7: the kernel's count has the target and its list not yet (a median 1.2 ms, up to 150 ms), and the
-# device stats can run before the target exists, `filesystem show` after.
+# measured on EL7: the kernel's count has the target and its list not yet (a median 1.2 ms, at most 218 ms with three
+# statbtrfs loops beside it: the figures are in statbtrfs.py above REREAD_COUNT), and the device stats can run before
+# the target exists, `filesystem show` after.
 
 REPLACE_START_FALSE = (HEALTHY_SHOW, EL7_HIDDEN_STATS, (3, ["loop0", "loop1"]))
 REPLACE_START_SETTLED = (EL7_REPLACING_SHOW, EL7_REPLACING_STATS, (3, ["dm-0", "loop0", "loop1"]))
@@ -364,25 +372,30 @@ STATS_BEFORE_THE_TARGET = (EL7_REPLACING_SHOW, EL7_HIDDEN_STATS, (3, ["dm-0", "l
                          ids=["kernel-count-above-its-list", "stats-without-the-target"])
 def test_a_disagreement_that_the_second_read_does_not_repeat_is_nothing_missing_and_says_nothing(monkeypatch, capsys,
                                                                                                   first):
-    code, rows, out, waits = _run_polls(monkeypatch, capsys, [first, REPLACE_START_SETTLED])
+    events = []
+    code, rows, out, waits = _run_polls(monkeypatch, capsys, [first, REPLACE_START_SETTLED], events=events)
     assert code == statbtrfs.EXIT_OK
     assert "missing" not in rows[0][1]
     assert out == ["TABLE"]
     assert waits == [statbtrfs.REREAD_SECONDS]
+    # each wait comes before the read it is for: a read again taken before the wait would see the same disagreement
+    assert events == ["read", "wait", "read"]
 
 
 @pytest.mark.parametrize("poll, expected_code, cell, note", [
     ((EL7_HIDDEN_SHOW, EL7_HIDDEN_STATS, (2, ["loop0"])), statbtrfs.EXIT_PROBLEMS,
      "/dev/loop0, /dev/loop1, 1 missing", "/mnt/a: btrfs has 1 of its 2 devices open: loop0."),
-    (STATS_BEFORE_THE_TARGET, statbtrfs.EXIT_FAILURE, "/dev/mapper/b048rep, /dev/loop0, /dev/loop1", NOT_READ + "."),
+    (STATS_BEFORE_THE_TARGET, statbtrfs.EXIT_FAILURE, "/dev/mapper/target, /dev/loop0, /dev/loop1", NOT_READ + "."),
 ], ids=["kernel-count-above-its-list", "stats-without-the-target"])
 def test_a_disagreement_that_stays_after_the_reads_again_is_counted(monkeypatch, capsys, poll, expected_code, cell,
                                                                     note):
-    code, rows, out, waits = _run_polls(monkeypatch, capsys, [poll])
+    events = []
+    code, rows, out, waits = _run_polls(monkeypatch, capsys, [poll], events=events)
     assert code == expected_code
     assert rows[0][1] == cell
     assert note in out
     assert waits == [statbtrfs.REREAD_SECONDS] * statbtrfs.REREAD_COUNT
+    assert events == ["read"] + ["wait", "read"] * statbtrfs.REREAD_COUNT
 
 
 def test_the_second_read_is_the_one_counted_even_when_it_disagrees_otherwise(monkeypatch, capsys):
@@ -396,7 +409,7 @@ def test_the_second_read_is_the_one_counted_even_when_it_disagrees_otherwise(mon
     assert waits == [statbtrfs.REREAD_SECONDS] * statbtrfs.REREAD_COUNT
 
 
-STATS_STOPPED_AT_THE_FIRST = ["ERROR: device stats ioctl failed on /dev/mapper/b048rep: No such device"]
+STATS_STOPPED_AT_THE_FIRST = ["ERROR: device stats ioctl failed on /dev/mapper/target: No such device"]
 
 
 def test_a_reply_with_no_counter_but_an_enodev_line_is_read_again_and_the_second_decides(monkeypatch, capsys):
@@ -409,12 +422,15 @@ def test_a_reply_with_no_counter_but_an_enodev_line_is_read_again_and_the_second
     assert waits == [statbtrfs.REREAD_SECONDS]
 
 
-def test_a_reply_with_no_counter_but_an_enodev_line_that_stays_is_counted_as_0_46_did(monkeypatch, capsys):
+def test_a_reply_with_no_counter_but_an_enodev_line_that_stays_is_a_failed_read_that_quotes_its_last_line(
+        monkeypatch, capsys):
+    # Exit 2 and the N/A row as in 0.46, which printed no reason. The reply holds no counter line, so its last line is
+    # btrfs's own words: here the "No such device" line itself.
     stopped = (EL7_REPLACING_SHOW, STATS_STOPPED_AT_THE_FIRST, (3, ["dm-0", "loop0", "loop1"]))
     code, rows, out, waits = _run_polls(monkeypatch, capsys, [stopped])
     assert code == statbtrfs.EXIT_FAILURE
     assert rows[0][3:8] == ["N/A"] * 5
-    assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on /dev/mapper/b048rep: "
+    assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on /dev/mapper/target: "
             "No such device.") in out
     assert waits == [statbtrfs.REREAD_SECONDS] * statbtrfs.REREAD_COUNT
 
