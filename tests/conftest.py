@@ -54,11 +54,11 @@ def _no_mount_is_forced_read_only(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_sysfs(monkeypatch):
-    """Read /sys/fs/btrfs as not there (os.devnull is never a folder), never what the test host has mounted."""
+def _kernel_devices_unknown(monkeypatch):
+    """The kernel's count and list of a filesystem's devices can't be read, never what the test host has mounted."""
     import statbtrfs
 
-    monkeypatch.setattr(statbtrfs, "SYS_FS_BTRFS", os.path.join(os.devnull, "sys-fs-btrfs"), raising=False)
+    monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: None, raising=False)
 
 
 @pytest.fixture(autouse=True)

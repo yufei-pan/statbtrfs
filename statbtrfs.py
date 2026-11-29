@@ -514,23 +514,47 @@ def forced_state(fs, candidates):
             return False
     return UNTOLD
 
-# The devices the kernel has open for a mounted filesystem: one entry each in /sys/fs/btrfs/<uuid>/devices/, named
-# after the device (loop0, sdb1, dm-3). `btrfs filesystem show` calls a device missing only when the path the kernel
-# remembers for it does not open (btrfs-progs 4.9.1 and 6.2), so a device btrfs does not have, at a path that still
-# opens, is shown present: a device wiped while still attached, a loop device detached with its node left (EL7's
-# 3.10.0-1160.119.1 and 6.1, a degraded mount with no reboot since the filesystem was last mounted whole). A device
-# that failed while mounted stays in this list (EL7 and 6.1), where `filesystem show` marks it missing.
+# `btrfs filesystem show` calls a device missing only when the path the kernel remembers for it does not open
+# (btrfs-progs 4.9.1 and 6.2), so a device btrfs does not have, at a path that still opens, is shown present: a device
+# wiped while attached, or swapped for a blank one at the same name, or a loop device detached with its node left, then
+# a degraded mount with no reboot since the filesystem was last mounted whole (EL7's 3.10.0-1160.119.1 and 6.1). The
+# kernel tells it: BTRFS_IOC_FS_INFO's num_devices (missing devices and a replace target in, seed devices out) against
+# its list of the devices it has open, /sys/fs/btrfs/<fsid>/devices/ (one entry each: loop0, sdb1, dm-3). Both answer
+# a user who is not root. show's Total devices is not the count to compare: it adds seed devices (from the chunk tree),
+# which EL7 leaves out of that list for a sprout mounted again. A device that failed while mounted stays in the list
+# (EL7 and 6.1), where show marks it missing. Measured on both kernels, 2026-11-29.
+BTRFS_IOC_FS_INFO = 0x8400941f  # _IOR(0x94, 31, struct btrfs_ioctl_fs_info_args): 1024 bytes, num_devices at 8, fsid at 16
 SYS_FS_BTRFS = '/sys/fs/btrfs'
 
-def open_devices(uuid):
-    """The names of the devices the kernel has open for the mounted filesystem uuid, or None where they can't be read
-    (no uuid, not Linux, a kernel or a container without that folder)."""
-    if uuid is None:
-        return None
+def kernel_devices(mount):
+    """(num_devices, the names of the devices open) of the filesystem mounted at mount, read back to back, or None where
+    either can't be read (the mount does not open for this user, not Linux, a kernel or a container without that
+    folder)."""
     try:
-        return sorted(os.listdir(os.path.join(SYS_FS_BTRFS, uuid, 'devices')))
+        fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
         return None
+    try:
+        args = bytearray(1024)
+        fcntl.ioctl(fd, BTRFS_IOC_FS_INFO, args)
+        fsid = bytes(args[16:32]).hex()
+        fsid = f"{fsid[:8]}-{fsid[8:12]}-{fsid[12:16]}-{fsid[16:20]}-{fsid[20:]}"
+        return (int.from_bytes(args[8:16], sys.byteorder),
+                sorted(os.listdir(os.path.join(SYS_FS_BTRFS, fsid, 'devices'))))
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+def read_kernel_devices(fs):
+    """kernel_devices() of the first of fs's mounts that answers. A count above the list is read once more, and the
+    second read decides: a device added or removed between the two reads looks the same for that moment (measured: 1
+    in 20000 reads while a device was added and removed over and over)."""
+    for mount in fs['mounts']:
+        devices = kernel_devices(mount)
+        if devices is not None:
+            return kernel_devices(mount) if devices[0] > len(devices[1]) else devices
+    return None
 
 def discover_filesystems(mounts):
     """Group mountpoints into filesystems by UUID: [{'uuid': str | None, 'mounts': [...]}].
@@ -634,6 +658,14 @@ def parse_device_stats(stats):
             devices.add(device)
             err_dict[key] = err_dict.get(key, 0) + int(count)
     return err_dict, devices
+
+# EL7's kernel keeps no counters for a seed device of a sprout mounted again: its query fails with ENODEV ("get
+# dev_stats failed, not yet valid" in dmesg). 6.1 keeps them.
+_STATS_ENODEV_RX = re.compile(r'^ERROR: device stats ioctl failed on (.+): No such device\s*$')
+
+def parse_stats_enodev(stats):
+    """The devices whose query a `btrfs device stats` reply says failed with ENODEV, in order."""
+    return [match.group(1) for match in map(_STATS_ENODEV_RX.match, stats) if match]
 
 def color_error_count(error_count):
     if int(error_count) == 0:
@@ -846,9 +878,9 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
     return kept, skipped
 
 def poll_filesystems(filesystems):
-    """[(fs, show, stats, scrub_status, forced, opened)] for every filesystem, from one parallel batch of commands.
+    """[(fs, show, stats, scrub_status, forced, kernel)] for every filesystem, from one parallel batch of commands.
     forced: whether btrfs forced it read-only after an error (None: mountinfo could not be read; UNTOLD: it looks so
-    in mountinfo and the check could not confirm it). opened: open_devices() of the uuid that show names."""
+    in mountinfo and the check could not confirm it). kernel: read_kernel_devices()."""
     commands = []
     for fs in filesystems:
         mount = fs['mounts'][0]
@@ -860,7 +892,7 @@ def poll_filesystems(filesystems):
     outputs = execute_commands(commands)
     forced = forced_read_only_mounts()  # after the commands: as new as they are
     return [(fs, *outputs[3 * i:3 * i + 3], None if forced is None else forced_state(fs, forced),
-             open_devices(parse_show_uuid(outputs[3 * i])))
+             read_kernel_devices(fs))
             for i, fs in enumerate(filesystems)]
 
 TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot", "gen_err",
@@ -889,7 +921,7 @@ def build_status(polled):
     problems, failures = [], []
     unchecked = False  # mountinfo could not be read: no forced read-only state was checked
     untold = []     # filesystems that look forced read-only, which the check could not confirm
-    for fs, filesystem_show, device_stats, scrub_output, forced, opened in polled:
+    for fs, filesystem_show, device_stats, scrub_output, forced, kernel in polled:
         uuid, fs_used, device_paths, missing = parse_show_info(filesystem_show)
         mounts = ', '.join(fs['mounts'])
         first = fs['mounts'][0]
@@ -913,21 +945,29 @@ def build_status(polled):
         err_dict, read = parse_device_stats(device_stats)
         # device stats has counters for what show lists, a device that is not open among them
         listed = len(device_paths) + missing
-        total = parse_show_total(filesystem_show)
-        if opened is not None and total - len(opened) > missing:
-            missing = total - len(opened)
-            notes.append(f"{RED}{mounts}: btrfs has {len(opened)} of its {total} devices open ({SYS_FS_BTRFS}/{uuid}/"
-                         f"devices/: {', '.join(opened) or 'none'}); `btrfs filesystem show` lists {len(device_paths)} "
-                         f"as present.{RESET}")
+        seeds = []
+        if kernel is not None:
+            count, opened = kernel
+            if count - len(opened) > missing:
+                missing = count - len(opened)
+                notes.append(f"{RED}{mounts}: btrfs has {len(opened)} of its {count} devices open "
+                             f"({', '.join(opened) or 'none'}).{RESET}")
+            # show's count less the kernel's is the number of seed devices: a query failed with ENODEV, up to that
+            # many, is a seed's, whose counters the kernel does not keep
+            seeds = parse_stats_enodev(device_stats)[:max(0, parse_show_total(filesystem_show) - count)]
+            if seeds:
+                notes.append(f"{mounts}: error counters N/A for the seed device {', '.join(seeds)} (this kernel keeps "
+                             f"none).")
         scrub_data = parse_scrub_status(scrub_output)
         if not err_dict:
             # btrfs prints a counter per device, so a reply with none (sudo refused this command, or btrfs failed)
             # says nothing about errors: not "0 errors".
             notes.append(f"{YELLOW}Could not read the device stats of {mounts}{_because(device_stats)}.{RESET}")
             failures.append(first)
-        elif len(read) < listed:
+        elif len(read) + len(seeds) < listed:
             # One device's query failed: the counters shown are the others', and its errors are not known.
-            notes.append(f"{YELLOW}Could not read the device stats of {listed - len(read)} of the {listed} devices of "
+            unread = listed - len(read) - len(seeds)
+            notes.append(f"{YELLOW}Could not read the device stats of {unread} of the {listed} devices of "
                          f"{mounts}{_because(device_stats)}.{RESET}")
             failures.append(first)
         scrubs[first] = scrub_data
