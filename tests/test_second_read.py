@@ -254,8 +254,8 @@ def test_no_wait_where_the_kernel_flags_its_devices_or_counts_no_more_than_show(
 
 
 def test_a_stats_reply_shorter_than_shows_list_with_no_failed_line_is_read_once_and_healthy(monkeypatch, capsys):
-    # A device added as the commands ran, shown by show and not yet by the device stats (a device add, seen on 6.1 and
-    # EL7): the reply's own lines say nothing failed.
+    # A device added as the commands ran, shown by show and not yet by the device stats: the reply's own lines say
+    # nothing failed.
     show = _show("94e3a23c-6018-4bbd-a027-c90f5def3bd6", "/dev/mapper/target", "/dev/loop0", "/dev/loop1")
     run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, (0, ["dm-0", "loop0", "loop1"], False))]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 1), run.out
