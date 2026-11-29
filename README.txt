@@ -45,9 +45,12 @@ Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
   - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (a
     device wiped, or swapped for a blank one at the same name, or a loop device detached, then a degraded mount
     with no reboot since the filesystem was last mounted whole): "<paths>, 1 missing", a note naming the devices
-    btrfs has open, and exit 1, where 0.46 showed every device with exit 0. statbtrfs asks the kernel for its count
-    and its list of open devices (an ioctl on the mount, /sys/fs/btrfs/<fsid>/devices/); where it can't, it counts
-    from `btrfs filesystem show` alone, as before.
+    btrfs has open, and exit 1, where 0.46 showed every device present, with exit 0 (2 after a scrub that did not
+    complete). statbtrfs asks the kernel for its count and its list of open devices (an ioctl on the mount,
+    /sys/fs/btrfs/<fsid>/devices/); where it can't, it counts from `btrfs filesystem show` alone, as before. Two
+    cases are not counted yet (deferred, docs/limitations.md): on kernel 6.1, a sprout's own device, and, for a
+    moment at the start of a `btrfs replace` (about a millisecond, up to 0.15 s under heavy write load), the
+    replace's target, which reads as one missing device.
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
     session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
@@ -66,7 +69,8 @@ Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
   - Device stats are read for a device path that holds a space (0.46 skipped them: 0 errors, or N/A). A reply that
     lacks a device's counters (its query failed) now adds "Could not read the device stats of N of the M devices of
     <mount>: …" and exit 2 (1 when a problem is found), where 0.46 showed the other devices' sum as the whole. A
-    seed device whose counters the kernel does not keep (EL7, a sprout mounted again) gets a note saying so instead.
+    device whose query failed with "No such device" (btrfs keeps no counters for it, or does not know it: EL7 does so
+    for a sprout's seed device) gets a note instead, "error counters N/A for <device>", and no exit 2.
   - -s -d: a skipped filesystem that could not be checked ends "skipped by -d, but it could not be checked: see the
     notes above", where 0.46 said "it has a problem"; one whose `btrfs filesystem show` failed now counts in "N
     skipped by -d need attention".
