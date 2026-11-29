@@ -278,9 +278,10 @@ STATS_ABORTED_EARLY = [
     "btrfs(get_fs_info+0x268)[0x4671c8]",
 ]
 
-# EL7, btrfs-progs 4.9.1 under back-to-back device adds, as logged (stdout then stderr; some rows of the memory map left
-# out): glibc's abort line, its backtrace and its memory map, so the last line is a row of the map. A `device stats`
-# abort, and a `filesystem show` abort.
+# EL7, btrfs-progs 4.9.1 under back-to-back device adds (stdout then stderr; some rows of the memory map left out):
+# glibc's abort line, its backtrace and its memory map, so the last line is a row of the map. A `device stats` abort
+# and a `filesystem show` abort, each with its abort line as logged; both carry the backtrace and map logged for the
+# show abort.
 _MEMORY_MAP_TAIL = """\
 7faad9cee000-7faad9d0e000 r-xp 00000000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
 7faad9d0e000-7faad9f0d000 ---p 00020000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0

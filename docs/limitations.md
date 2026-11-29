@@ -59,8 +59,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: on EL7 (btrfs-progs 4.9.1), while devices are added and removed with no pause between, `btrfs
   filesystem show` can abort (glibc's heap check): "Could not fetch complete info for <mount>: *** Error in `btrfs':
   …" (glibc's abort line) and exit 2, once in a few dozen runs of a loop of nothing but adds and removes (measured as
-  root: 88 of 5,449 runs in 0.49, 203 of 5,478 in 0.46). 0.49 reads a filesystem again when its `device stats` reply is not counters only, not when its show reply
-  has no filesystem in it.
+  root: 88 of 5,449 runs in 0.49, 203 of 5,478 in 0.46). 0.49 reads a filesystem again when its `device stats` reply
+  is not counters only, not when its show reply has no filesystem in it.
 - Why: the second read is triggered by what a reading says about a device or about its `device stats` reply. A show reply
   with no filesystem has neither. Behind the per-command sudo fallback such a reply can be sudo's refusal, which each
   counts as a failed login, so it is not read again there.
