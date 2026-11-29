@@ -41,12 +41,13 @@ Known limitations (see docs/limitations.md):
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
 
-Deferred to 0.48 (see docs/limitations.md):
-  - A filesystem mounted `-o degraded` with no reboot since it was last mounted whole can show a missing device as
-    present and exit 0 (seen on EL7 after a device is wiped while still attached, or a loop device is detached
-    with its node still there).
-
-Upgrading to 0.47 from 0.46:
+Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
+  - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (a
+    device wiped, or swapped for a blank one at the same name, or a loop device detached, then a degraded mount
+    with no reboot since the filesystem was last mounted whole): "<paths>, 1 missing", a note naming the devices
+    btrfs has open, and exit 1, where 0.46 showed every device with exit 0. statbtrfs asks the kernel for its count
+    and its list of open devices (an ioctl on the mount, /sys/fs/btrfs/<fsid>/devices/); where it can't, it counts
+    from `btrfs filesystem show` alone, as before.
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
     session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
@@ -64,7 +65,8 @@ Upgrading to 0.47 from 0.46:
     is not allowed to execute …", "Could not read the scrub status of <mount>: WARNING: failed to open status file …".
   - Device stats are read for a device path that holds a space (0.46 skipped them: 0 errors, or N/A). A reply that
     lacks a device's counters (its query failed) now adds "Could not read the device stats of N of the M devices of
-    <mount>: …" and exit 2 (1 when a problem is found), where 0.46 showed the other devices' sum as the whole.
+    <mount>: …" and exit 2 (1 when a problem is found), where 0.46 showed the other devices' sum as the whole. A
+    seed device whose counters the kernel does not keep (EL7, a sprout mounted again) gets a note saying so instead.
   - -s -d: a skipped filesystem that could not be checked ends "skipped by -d, but it could not be checked: see the
     notes above", where 0.46 said "it has a problem"; one whose `btrfs filesystem show` failed now counts in "N
     skipped by -d need attention".
