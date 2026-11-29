@@ -54,6 +54,14 @@ def _no_mount_is_forced_read_only(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_sysfs(monkeypatch):
+    """Read /sys/fs/btrfs as not there (os.devnull is never a folder), never what the test host has mounted."""
+    import statbtrfs
+
+    monkeypatch.setattr(statbtrfs, "SYS_FS_BTRFS", os.path.join(os.devnull, "sys-fs-btrfs"), raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _never_start_real_scrubs(monkeypatch):
     """-s tests must fake start_scrub(); never let one reach a real `btrfs scrub start`."""
     import statbtrfs

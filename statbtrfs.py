@@ -252,7 +252,7 @@ Hl;gbiTI8o5D5Z4A,e4Oo1eTO3VRHO*Y;b,P#0]1$`&tE].&i0#sSq\f3m!L'S>Nm"MVl7L'hg,;[qaK
 K!8>YM<.Gl+aB]g5`V2VPBifYVHa,f%+Uq&+h-`SKf.?VJ24gBhH2a;a8hS>1gYeq#:Gdp6uc'''
 	exec(zlib.decompress(base64.a85decode(_SRC_B85)).decode("utf-8"), multiCMD.__dict__)
 
-version='0.47'
+version='0.48'
 __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
@@ -514,6 +514,24 @@ def forced_state(fs, candidates):
             return False
     return UNTOLD
 
+# The devices the kernel has open for a mounted filesystem: one entry each in /sys/fs/btrfs/<uuid>/devices/, named
+# after the device (loop0, sdb1, dm-3). `btrfs filesystem show` calls a device missing only when the path the kernel
+# remembers for it does not open (btrfs-progs 4.9.1 and 6.2), so a device btrfs does not have, at a path that still
+# opens, is shown present: a device wiped while still attached, a loop device detached with its node left (EL7's
+# 3.10.0-1160.119.1 and 6.1, a degraded mount with no reboot since the filesystem was last mounted whole). A device
+# that failed while mounted stays in this list (EL7 and 6.1), where `filesystem show` marks it missing.
+SYS_FS_BTRFS = '/sys/fs/btrfs'
+
+def open_devices(uuid):
+    """The names of the devices the kernel has open for the mounted filesystem uuid, or None where they can't be read
+    (no uuid, not Linux, a kernel or a container without that folder)."""
+    if uuid is None:
+        return None
+    try:
+        return sorted(os.listdir(os.path.join(SYS_FS_BTRFS, uuid, 'devices')))
+    except OSError:
+        return None
+
 def discover_filesystems(mounts):
     """Group mountpoints into filesystems by UUID: [{'uuid': str | None, 'mounts': [...]}].
 
@@ -555,6 +573,14 @@ def parse_show_uuid(info):
             match = _SHOW_UUID_RX.search(line)
             if match:
                 return match.group(1)
+    return None
+
+def parse_show_total(info):
+    """`Total devices` of `btrfs filesystem show`, or None."""
+    for line in info:
+        match = _SHOW_TOTAL_RX.match(line)
+        if match:
+            return int(match.group(1))
     return None
 
 def parse_show_info(info):
@@ -820,9 +846,9 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
     return kept, skipped
 
 def poll_filesystems(filesystems):
-    """[(fs, show, stats, scrub_status, forced)] for every filesystem, from one parallel batch of commands. forced:
-    whether btrfs forced it read-only after an error (None: mountinfo could not be read; UNTOLD: it looks so in
-    mountinfo and the check could not confirm it)."""
+    """[(fs, show, stats, scrub_status, forced, opened)] for every filesystem, from one parallel batch of commands.
+    forced: whether btrfs forced it read-only after an error (None: mountinfo could not be read; UNTOLD: it looks so
+    in mountinfo and the check could not confirm it). opened: open_devices() of the uuid that show names."""
     commands = []
     for fs in filesystems:
         mount = fs['mounts'][0]
@@ -833,7 +859,8 @@ def poll_filesystems(filesystems):
         ]
     outputs = execute_commands(commands)
     forced = forced_read_only_mounts()  # after the commands: as new as they are
-    return [(fs, *outputs[3 * i:3 * i + 3], None if forced is None else forced_state(fs, forced))
+    return [(fs, *outputs[3 * i:3 * i + 3], None if forced is None else forced_state(fs, forced),
+             open_devices(parse_show_uuid(outputs[3 * i])))
             for i, fs in enumerate(filesystems)]
 
 TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot", "gen_err",
@@ -862,7 +889,7 @@ def build_status(polled):
     problems, failures = [], []
     unchecked = False  # mountinfo could not be read: no forced read-only state was checked
     untold = []     # filesystems that look forced read-only, which the check could not confirm
-    for fs, filesystem_show, device_stats, scrub_output, forced in polled:
+    for fs, filesystem_show, device_stats, scrub_output, forced, opened in polled:
         uuid, fs_used, device_paths, missing = parse_show_info(filesystem_show)
         mounts = ', '.join(fs['mounts'])
         first = fs['mounts'][0]
@@ -884,7 +911,14 @@ def build_status(polled):
             failures.append(first)
             continue
         err_dict, read = parse_device_stats(device_stats)
+        # device stats has counters for what show lists, a device that is not open among them
         listed = len(device_paths) + missing
+        total = parse_show_total(filesystem_show)
+        if opened is not None and total - len(opened) > missing:
+            missing = total - len(opened)
+            notes.append(f"{RED}{mounts}: btrfs has {len(opened)} of its {total} devices open ({SYS_FS_BTRFS}/{uuid}/"
+                         f"devices/: {', '.join(opened) or 'none'}); `btrfs filesystem show` lists {len(device_paths)} "
+                         f"as present.{RESET}")
         scrub_data = parse_scrub_status(scrub_output)
         if not err_dict:
             # btrfs prints a counter per device, so a reply with none (sudo refused this command, or btrfs failed)
