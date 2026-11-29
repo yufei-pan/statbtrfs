@@ -99,7 +99,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   another. K of them whose devices stay unsettled (a device btrfs does not have open, a device stats query that keeps
   failing) cost 1.5 s each, K x 1.5 s in all, and twice in `-s` and `-w` (at the start and at the end). Each of them
   has a problem or a failure to show anyway, so no result is wrong; the run is slower. One such filesystem was
-  measured (1.6 s against 0.07 s on EL7); K of them is that figure times K, not measured.
+  measured (1.61 to 1.66 s against 0.06 to 0.11 s on EL7); K of them is that figure times K, not measured.
 - Why: the read again was written per filesystem; reading the K together and waiting once is a change in the part
   every round of 0.48 found its findings in.
 - Plan: 0.49's design check decides the route: the read again of all the unsettled filesystems together, one wait.
