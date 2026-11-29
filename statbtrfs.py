@@ -548,8 +548,9 @@ def kernel_devices(mount):
 
 def read_kernel_devices(fs):
     """kernel_devices() of the first of fs's mounts that answers. A count above the list is read once more, and the
-    second read decides: a device added or removed between the two reads looks the same for that moment (measured: 1
-    in 20000 reads while a device was added and removed over and over)."""
+    second read decides: a device added or removed between the two reads looks the same for that moment (measured
+    while a device was added and removed over and over: 6 in 32000 single reads on EL7 and 4 in 64000 on 6.1, none
+    read again)."""
     for mount in fs['mounts']:
         devices = kernel_devices(mount)
         if devices is not None:
