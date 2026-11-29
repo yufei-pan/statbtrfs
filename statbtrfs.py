@@ -894,10 +894,10 @@ def poll_filesystems(filesystems):
     added, removed or replaced, btrfs's own commands answer for a moment as if a device were gone: `filesystem show`
     marks one MISSING, `device stats` answers "No such device" (btrfs-progs 6 then stops), btrfs-progs 4.9.1 aborts.
     Each moment is inside one run of the command, so the next run is past it: asked again at once, 624 of 624 "No such
-    device" replies were whole on kernel 6.1, and 83 of 104 aborts were on EL7 under back-to-back device adds (the rest
-    aborted again). EL7's count (kernel_devices(), not flagged)
-    has a device before its list does: there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays
-    reads the same twice; a healthy filesystem is read once."""
+    device" replies were whole on kernel 6.1, and the aborts of btrfs-progs 4.9.1 on EL7 under back-to-back device adds
+    are inside one run too (most were whole when asked again). EL7's count (kernel_devices(), not flagged) has a
+    device before its list does: there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays reads
+    the same twice; a healthy filesystem is read once."""
     polled = poll_once(filesystems)
     again = [i for i, entry in enumerate(polled) if _devices_unclear(entry)]
     if again:

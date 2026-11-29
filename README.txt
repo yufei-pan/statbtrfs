@@ -41,10 +41,11 @@ Known limitations (see docs/limitations.md):
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
 
-Upgrading to 0.49 from 0.46 (0.47 and 0.48 were not released; 0.49 carries their changes):
-  - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (a
-    device wiped, or swapped for a blank one at the same name, or a loop device detached, then a degraded mount
-    with no reboot since the filesystem was last mounted whole; a sprout's own device too): "<paths>, 1 missing", a
+Upgrading to 0.49 from 0.46:
+  - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (on
+    EL7: a device wiped, or swapped for a blank one at the same name, or a loop device detached, then a degraded
+    mount with no reboot since the filesystem was last mounted whole; on 6.1: a loop device detached, a sprout's own
+    device, or a disk that came back and was scanned without being opened): "<paths>, 1 missing", a
     note "btrfs does not have 1 of its devices open (open: …)", and exit 1, where 0.46 showed every device present,
     with exit 0 (2 after a scrub that did not complete). statbtrfs asks the kernel: from kernel 5.6 the devices in
     /sys/fs/btrfs/<fsid>/devinfo/ less those in devices/ (a disk that came back and was scanned, but not opened
@@ -54,14 +55,14 @@ Upgrading to 0.49 from 0.46 (0.47 and 0.48 were not released; 0.49 carries their
     filesystem whose reading says a device is missing, or whose device stats came back with anything but counters, is
     read once more, at once, and the second reading counts: in every read (the table, -d, each poll of -s and -w),
     all such filesystems together. On EL7, where the kernel's count says more is missing than show does, it waits
-    0.5 s first. A device that really is missing makes each read one round of commands longer (on EL7, 0.5 s longer
-    where only the kernel sees it). Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote
+    0.5 s first. A device that really is missing, or a lasting "No such device" reply (an EL7 sprout's seed), makes
+    each read one round of commands longer (on EL7, 0.5 s longer where only the kernel sees a missing device). Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote
     (sudo's refusal) is never asked again, whatever show or the kernel says.
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
     session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
-    said "Could not start scrub on <mount>: sudo: a terminal is required to read the password …" (sudo 1.9.9's
-    and 1.9.16's text; EL7's sudo 1.8.23 and EL8's 1.9.5 print the lecture line there). With nothing
+    said "Could not start scrub on <mount>: sudo: a terminal is required to read the password …" (sudo 1.9.5,
+    1.9.9 and 1.9.16; EL7's sudo 1.8.23: "no tty present and no askpass program specified"). With nothing
     remembered (sudo set to ask every time, a background run that could not ask) it says "… a password is required",
     also for a sudo that signs in with no question, which 0.46 started there (and then could not read: exit 2).
   - With no terminal (cron, ssh, mssh) through that sudo, statbtrfs first runs `btrfs filesystem show` on the first
