@@ -305,7 +305,8 @@ def test_a_failed_query_that_is_not_enodev_is_still_a_failed_read(monkeypatch, c
 NOT_READ = "Could not read the device stats of 1 of the 3 devices of /mnt/a"
 
 
-@pytest.mark.parametrize("failed", [[EPERM_LOOP2, SEED_ENODEV], [SEED_ENODEV, EPERM_LOOP2]], ids=["enodev-last", "enodev-first"])
+@pytest.mark.parametrize("failed", [[EPERM_LOOP2, SEED_ENODEV], [SEED_ENODEV, EPERM_LOOP2]],
+                         ids=["enodev-last", "enodev-first"])
 def test_the_reason_is_the_failed_querys_own_line_naming_its_device_not_an_excused_enodev_line(monkeypatch, capsys,
                                                                                                failed):
     code, rows, out = _run(monkeypatch, capsys, EL7_SPROUT_HIDDEN_SHOW, _counters("/dev/loop1") + failed, None)
