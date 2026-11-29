@@ -35,7 +35,9 @@ OPEN = (0, ["loop0", "loop1"], False)           # EL7: num_devices less the list
 FLAGS_OPEN = (0, ["loop0", "loop1"], True)      # 6.1: no device flagged missing
 HEALTHY = (HEALTHY_SHOW, HEALTHY_STATS, OPEN)
 
-# 6.1, `btrfs device remove` of devid 3 as show ran: one MISSING, and the device stats that ran beside it.
+# 6.1, `btrfs device remove` of devid 3 as show ran: one MISSING. Two runs: in one the device stats beside it had the
+# two other devices' counters only (HEALTHY_STATS: show's MISSING is all that says anything), in the other a "No such
+# device" line for the device removed.
 SHOW_REMOVE_MOMENT = [
     "Label: 'sample'  uuid: 94e3a23c-6018-4bbd-a027-c90f5def3bd6",
     "\tTotal devices 3 FS bytes used 100.25MiB",
@@ -63,7 +65,8 @@ EL7_COUNT_MOMENT = (1, ["loop0", "loop1"], False)
 
 MOMENTS = {  # (show, stats, kernel) of the moment, and whether the second read waits first
     "el7-count-above-its-list": ((HEALTHY_SHOW, HEALTHY_STATS, EL7_COUNT_MOMENT), True),
-    "6.1-show-missing-at-a-remove": ((SHOW_REMOVE_MOMENT, STATS_REMOVE_MOMENT, FLAGS_OPEN), False),
+    "6.1-show-missing-at-a-remove": ((SHOW_REMOVE_MOMENT, HEALTHY_STATS, FLAGS_OPEN), False),
+    "6.1-show-missing-and-no-such-device-at-a-remove": ((SHOW_REMOVE_MOMENT, STATS_REMOVE_MOMENT, FLAGS_OPEN), False),
     "6.1-stats-no-such-device-with-no-name": ((HEALTHY_SHOW, STATS_EMPTY_NAME, FLAGS_OPEN), False),
     "6.1-stats-stopped-at-a-replace-target": ((HEALTHY_SHOW, STATS_STOPPED_AT_THE_TARGET, FLAGS_OPEN), False),
     "el7-btrfs-progs-aborted": ((HEALTHY_SHOW, STATS_ABORTED, OPEN), False),
