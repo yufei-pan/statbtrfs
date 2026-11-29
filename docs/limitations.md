@@ -59,8 +59,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   old path, with no reboot or btrfs module reload since it was last mounted whole, is shown with every device and no
   "missing", exit 0. Measured 2026-11-29 on EL7 (kernel 3.10.0-1160.119.1, btrfs-progs 4.9.1) with a device wiped,
   replaced by a blank disk at the same name, or a loop device detached with its node still there, then a degraded
-  mount; on kernel 6.1 (btrfs-progs 6.2) only the detached loop device. btrfs runs without that device: a scrub then ends aborted, and statbtrfs
-  says to resume it. After a reboot statbtrfs shows "1 missing" and exits 1. 0.46 the same.
+  mount; on kernel 6.1 (btrfs-progs 6.2) only the detached loop device. btrfs runs without that device: a scrub
+  then ends aborted, and statbtrfs says to resume it. After a reboot statbtrfs shows "1 missing" and exits 1. 0.46
+  the same.
 - Why: statbtrfs counts missing devices from `btrfs filesystem show`, which in this state lists the device by its
   remembered path; the kernel's own list of the devices it has open for the filesystem (`/sys/fs/btrfs/<uuid>/devices/`)
   leaves it out.
