@@ -667,6 +667,7 @@ _STATS_ENODEV_RX = re.compile(r'^ERROR: device stats ioctl failed on (.*): No su
 _STATS_FAILED_RX = re.compile(r'^ERROR: device stats ioctl failed on .+')
 # glibc's abort line of EL7's btrfs-progs 4.9.1 (`*** Error in `btrfs': corrupted size vs. prev_size: ...`): a line the
 # btrfs process wrote, which sudo never does. It only decides whether a reply is read once more, so a prefix test is enough.
+# With a controlling terminal, EL7's glibc writes it to /dev/tty instead, and such a reply has no line btrfs wrote.
 _STATS_ABORT_RX = re.compile(r"^\*\*\* Error in `btrfs'")
 
 def parse_stats_enodev(stats):
@@ -926,7 +927,7 @@ def _devices_unclear(entry):
     return bool(answered and (parse_show_info(show)[3] or (kernel is not None and kernel[0]) or not counters_only))
 
 def _kernel_counts_more(entry):
-    """Whether the kernel's count (num_devices less its list, not its flags) has more devices missing than show."""
+    """Whether EL7's count (num_devices less its list; not where the kernel has devinfo/) has more devices missing than show."""
     kernel = entry[5]
     return kernel is not None and not kernel[2] and kernel[0] > parse_show_info(entry[1])[3]
 

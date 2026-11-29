@@ -56,8 +56,9 @@ Upgrading to 0.49 from 0.46:
     read once more, at once, and the second reading counts: in every read (the table, -d, each poll of -s and -w),
     all such filesystems together. On EL7, where the kernel's count says more is missing than show does, it waits
     0.5 s first. A device that really is missing, or a lasting "No such device" reply (an EL7 sprout's seed), makes
-    each read one round of commands longer (on EL7, 0.5 s longer where only the kernel sees a missing device). Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote
-    (sudo's refusal) is never asked again, whatever show or the kernel says.
+    each read one round of commands longer (on EL7, 0.5 s longer where only the kernel sees a missing device).
+    Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote (sudo's refusal) is never
+    asked again, whatever show or the kernel says.
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
     session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
