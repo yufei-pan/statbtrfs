@@ -57,9 +57,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (0.49)
 - What the operator sees: on kernel 6.1 (btrfs-progs 6.2), a sprout (a filesystem grown from a seed with `btrfs device
   add`) mounted `-o degraded` while one of its own devices is gone from btrfs but still at its path (a loop device
-  detached with its node left; measured 2026-11-29) is shown with every device and no "missing", exit 0, as 0.46 does.
-  One wiped while attached shows "1 missing" and exits 1 (0.46 the same: btrfs-progs 6.2 marks it MISSING); one swapped
-  for a blank disk was not run. EL7 shows "1 missing" and exits 1 for the detached one too.
+  detached with its node left; measured 2026-11-29 at baac3a4, the first build, and not run again since) is shown with
+  every device and no "missing", exit 0, as 0.46 does. One wiped while attached shows "1 missing" and exits 1 (0.46 the
+  same: btrfs-progs 6.2 marks it MISSING); one swapped for a blank disk was not run. EL7 shows "1 missing" and exits 1
+  for the detached one too, where the kernel's folder can be read (where it can't, exit 0 as 0.46).
 - Why: statbtrfs counts a device as missing when the kernel's count of the filesystem's devices is above its list of
   the devices it has open. 6.1 lists the seed devices among the open ones and leaves them out of the count, so the
   list is as long as the count while one of the sprout's own devices is not open.
@@ -67,3 +68,40 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   measure them first (a seed's, a detached device's, a wiped one's), then count the sprout's own devices that are not
   open.
 - Revisit when: 0.49.
+
+### The last poll of -s and -w is not read again when the devices disagree
+- Kind: deferred (0.49)
+- What the operator sees: the one-shot table, `-d` and `-w`'s first read read again when `btrfs filesystem show`,
+  `btrfs device stats` and the kernel's count disagree on a filesystem's devices (README.txt, upgrading to 0.48). The
+  polls of `-s` and `-w` after that do not, and the last of them sets the exit code. If it lands in a device change (a
+  `btrfs replace` start; a device added or removed, on EL7), the run ends with "1 missing" (exit 1) or "Could not read
+  the device stats of N of the M devices" (exit 2) on a healthy filesystem, where 0.46 exits 0. On kernel 6.1, 0.46
+  itself says "Could not read the device stats of <mount>" with exit 2 there (12 of 422 and 20 of 455 one-shot runs
+  beside replace starts), so the last poll is no worse than 0.46 on 6.1.
+- Exposure: one poll per run, and only while a device change takes effect. That window was a median 1.2 ms and at most
+  40 ms under write load, and a median 82 ms and at most 218 ms with 10 ms of delay on every write and three statbtrfs
+  loops beside, on 2 CPUs (EL7, 80 replace starts each). No `-s` or `-w` run was measured beside device changes.
+  One-shot runs back to back beside those starts, without the read again, said "missing" or "Could not read the device
+  stats" in 11 of 572 and 17 of 926 runs on EL7. A test with a made-up last poll shows `-w` exiting 1.
+- Why: a read again at every poll of a run that lasts hours would delay each by 1.5 s while a device really is missing
+  (the disagreement stays then), and `-s`'s scrub-state logic counts on seeing each poll. For the last poll that does
+  not apply, but where the read again belongs is the question 0.49's design check takes, and 0.48 changes no code in
+  that part.
+- Plan: 0.49's design check decides the route: one read again of the last poll before the exit code (the table shown
+  again when it changed), the read again inside the one read every mode makes (so no mode can skip it), or the devices
+  counted from one source. Then `-s` and `-w` are measured beside device changes.
+- Revisit when: 0.49.
+- Noted: 2026-11-29 (a deferral, not asked).
+
+### -d reads each filesystem it skipped again on its own
+- Kind: deferred (0.49)
+- What the operator sees: `-d` checks the filesystems it skips with one read again each (`check_skipped`), one after
+  another. K of them whose devices stay unsettled (a device btrfs does not have open, a device stats query that keeps
+  failing) cost 1.5 s each, K x 1.5 s in all, and twice in `-s` and `-w` (at the start and at the end). Each of them
+  has a problem or a failure to show anyway, so no result is wrong; the run is slower. One such filesystem was
+  measured (1.6 s against 0.07 s on EL7); K of them is that figure times K, not measured.
+- Why: the read again was written per filesystem; reading the K together and waiting once is a change in the part
+  every round of 0.48 found its findings in.
+- Plan: 0.49's design check decides the route: the read again of all the unsettled filesystems together, one wait.
+- Revisit when: 0.49.
+- Noted: 2026-11-29 (a deferral, not asked).

@@ -976,9 +976,11 @@ def build_status(polled):
         elif len(read) + len(no_counters) < listed:
             # One device's query failed: the counters shown are the others', and its errors are not known.
             unread = listed - len(read) - len(no_counters)
-            # The reason is a failed query's own line (naming its device), never the reply's last line: that can be a
-            # counter, or an excused ENODEV. A query that failed with no such line (a device added as the commands ran,
-            # not yet there for device stats) gives none.
+            # The reply has counters here, so its last line can be a counter or an excused ENODEV: the reason is a
+            # failed query's own line (naming its device), not the last line. A query that failed with no such line (a
+            # device added as the commands ran, not yet there for device stats) gives none. A reply with no counter at
+            # all (above) quotes its last line: no counter line can be there, so it is btrfs's or sudo's own words, and
+            # for a reply of "No such device" lines only, the last of them.
             notes.append(f"{YELLOW}Could not read the device stats of {unread} of the {listed} devices of "
                          f"{mounts}{_because(parse_stats_failures(device_stats))}.{RESET}")
             failures.append(first)
@@ -1130,11 +1132,12 @@ SCRUB_HOLD_SECONDS = 10
 # The same read again covers a filesystem whose devices disagree between `btrfs filesystem show`, `btrfs device stats`
 # and the kernel's count (Status.unsettled): they are read at different instants, so a device added, removed or
 # replaced as they run shows in some and not in the others, for as long as the change takes to reach all three. Measured
-# on EL7 through `btrfs replace start` (the kernel's count above its list, the worst case), 80 to 100 starts per setup:
+# through `btrfs replace start`, 40 to 100 starts per setup. On EL7 (the kernel's count above its list, the worst case):
 # a median of 1.2 ms, at most 7.3 ms idle and 85 ms under write load; with 10 ms of delay on every write 150 ms, and
-# 218 ms with three statbtrfs loops running beside it on 2 CPUs; on kernel 6.1 at most 2.6 ms. 0.5 s is over twice the
-# longest. Where a disagreement is real (a device btrfs does not have open that show lists as present, a device stats
-# query that fails) it stays, and costs the run the wait: REREAD_COUNT * REREAD_SECONDS, 1.5 s.
+# 218 ms with three statbtrfs loops running beside it on 2 CPUs. On kernel 6.1: at most 6.8 ms under write load and
+# 14.6 ms with 10 ms of delay on every write. 0.5 s is over twice the longest. Where a disagreement is real (a device
+# btrfs does not have open that show lists as present, a device stats query that fails) it stays, and costs the run
+# the wait: REREAD_COUNT * REREAD_SECONDS, 1.5 s.
 REREAD_COUNT = 3
 REREAD_SECONDS = 0.5
 
