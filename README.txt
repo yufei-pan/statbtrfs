@@ -43,7 +43,8 @@ Known limitations (see docs/limitations.md):
 
 Deferred to 0.48 (see docs/limitations.md):
   - A filesystem mounted `-o degraded` with no reboot since it was last mounted whole can show a missing device as
-    present and exit 0 (seen on EL7 after a device is wiped or replaced by a blank disk at the same name).
+    present and exit 0 (seen on EL7 after a device is wiped while still attached, or a loop device is detached
+    with its node still there).
 
 Upgrading to 0.47 from 0.46:
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
