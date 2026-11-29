@@ -9,7 +9,8 @@ each a moment while a device was added, removed or replaced on a healthy filesys
 removed and the device stats that came with it (6.1), the device stats stopped at a replace's target (6.1), btrfs-progs
 4.9.1 aborting (EL7, the glibc lines cut after the backtrace). Made up from them: the empty-name "No such device" line
 beside counters (the run kept only statbtrfs's note, which quoted it), EL7's count above its list (the kernel's answer as
-f048a measured it at a replace start: 3 counted, 2 listed), the replies of the second read (the healthy filesystem's)."""
+measured at a replace start: 3 counted, 2 listed), the replies of the second read (the healthy filesystem's), and the
+filesystem's label."""
 import types
 
 import pytest
@@ -36,7 +37,7 @@ HEALTHY = (HEALTHY_SHOW, HEALTHY_STATS, OPEN)
 
 # 6.1, `btrfs device remove` of devid 3 as show ran: one MISSING, and the device stats that ran beside it.
 SHOW_REMOVE_MOMENT = [
-    "Label: 'dc049e'  uuid: 94e3a23c-6018-4bbd-a027-c90f5def3bd6",
+    "Label: 'sample'  uuid: 94e3a23c-6018-4bbd-a027-c90f5def3bd6",
     "\tTotal devices 3 FS bytes used 100.25MiB",
     "\tdevid    1 size 1.00GiB used 212.75MiB path /dev/loop0",
     "\tdevid    2 size 1.00GiB used 212.75MiB path /dev/loop1",

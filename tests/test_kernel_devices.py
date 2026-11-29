@@ -94,7 +94,7 @@ DEB_SPROUT_SHOW = _show("b249bfa1-30a1-4bf3-a58b-023e5ec8e09c", 2,
 DEB_SPROUT_DETACHED_SHOW = _show("d3b2e5d9-8ebe-4ab7-8e6f-86064308ae00", 3,
                                  "devid    1 size 1.00GiB used 0.00B path /dev/loop0",
                                  "devid    2 size 1.00GiB used 960.00MiB path /dev/loop1",
-                                 "devid    3 size 1.00GiB used 960.00MiB path /dev/loop2", label="dc049seed")
+                                 "devid    3 size 1.00GiB used 960.00MiB path /dev/loop2", label="sampleseed")
 DEB_SPROUT_DETACHED_STATS = _counters("/dev/loop0") + _counters("/dev/loop1") + _counters("/dev/loop2")
 
 
