@@ -259,15 +259,35 @@ STATS_ABORTED_EARLY = [
 ]
 
 
-@pytest.mark.parametrize("stats", [["sudo: a password is required"], STATS_ABORTED_EARLY],
-                         ids=["refused", "aborted-before-a-counter"])
-def test_behind_sudo_a_reply_with_no_line_of_btrfs_is_not_asked_again(monkeypatch, capsys, stats):
-    # A reply with no counter and no failed query's line can be sudo's refusal, and each refusal can count as a failed
-    # login: it is a failed read at once (a 4.9.1 abort before its first counter too, as in 0.46).
+REFUSED = ["sudo: a password is required"]
+
+
+@pytest.mark.parametrize("show, kernel, code", [(HEALTHY_SHOW, OPEN, statbtrfs.EXIT_FAILURE),
+                                                (SHOW_REMOVE_MOMENT, FLAGS_OPEN, statbtrfs.EXIT_PROBLEMS),
+                                                (HEALTHY_SHOW, EL7_COUNT_MOMENT, statbtrfs.EXIT_PROBLEMS)],
+                         ids=["healthy", "show-says-missing", "kernel-says-missing"])
+def test_behind_sudo_a_reply_with_no_line_of_btrfs_is_not_asked_again(monkeypatch, capsys, show, kernel, code):
+    # A reply with no line btrfs wrote can be sudo's refusal, and each refusal can count as a failed login: it is a
+    # failed read at once, whatever show or the kernel says about a device (a rule that allows show and refuses stats).
     _behind_sudo(monkeypatch)
-    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, OPEN), HEALTHY]})
-    assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_FAILURE, 1, [])
-    assert f"Could not read the device stats of /mnt/a: {stats[-1].rstrip('.')}." in run.out
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(show, REFUSED, kernel), HEALTHY]})
+    assert (run.code, len(run.batches), run.waits) == (code, 1, [])
+    assert "Could not read the device stats of /mnt/a: sudo: a password is required." in run.out
+
+
+def test_behind_sudo_a_4_9_1_abort_before_a_counter_is_read_again(monkeypatch, capsys):
+    # The abort's glibc line is btrfs's own (sudo never writes it): read again as it is as root (EL7 under
+    # back-to-back device adds: 138 of 223 device stats aborts had no counter before them).
+    _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, STATS_ABORTED_EARLY, OPEN), HEALTHY]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
+    assert _clean(run), run.out
+
+
+def test_behind_sudo_an_abort_that_stays_is_counted_after_one_more_read(monkeypatch, capsys):
+    _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, STATS_ABORTED_EARLY, OPEN)]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2)
 
 
 @pytest.mark.parametrize("moment", ["6.1-stats-stopped-at-a-replace-target", "el7-btrfs-progs-aborted"])

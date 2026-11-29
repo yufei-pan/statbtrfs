@@ -672,6 +672,9 @@ def parse_device_stats(stats):
 # (measured on 6.1).
 _STATS_ENODEV_RX = re.compile(r'^ERROR: device stats ioctl failed on (.*): No such device\s*$')
 _STATS_FAILED_RX = re.compile(r'^ERROR: device stats ioctl failed on .+')
+# glibc's abort line of EL7's btrfs-progs 4.9.1 (`*** Error in `btrfs': corrupted size vs. prev_size: ...`): a line the
+# btrfs process wrote, which sudo never does. It only decides whether a reply is read once more, so a prefix test is enough.
+_STATS_ABORT_RX = re.compile(r"^\*\*\* Error in `btrfs'")
 
 def parse_stats_enodev(stats):
     """The devices whose query a `btrfs device stats` reply says failed with ENODEV, in order."""
@@ -918,14 +921,16 @@ KERNEL_SETTLE_SECONDS = 0.5
 
 def _devices_unclear(entry):
     """Whether a poll_once() entry says a device is missing (`filesystem show` or the kernel), or its `device stats`
-    reply is not counters only. Behind the per-command sudo fallback only a reply btrfs answered counts (a counter, or
-    its own line for a failed query): one with neither can be sudo's refusal, and each refusal can count as a failed
-    login. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only)."""
+    reply is not counters only, and may be read again. Behind the per-command sudo fallback that needs a reply btrfs
+    wrote (a counter, its own line for a failed query, or EL7's glibc abort line): a reply with none can be sudo's
+    refusal, and each refusal can count as a failed login, so it is never asked again, whatever show or the kernel
+    says. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only)."""
     _fs, show, stats, _scrub, _forced, kernel = entry
     lines = [line for line in stats if line.strip()]
-    answered = not USE_SUDO or any(_STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line) for line in lines)
+    answered = not USE_SUDO or any(_STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line)
+                                   or _STATS_ABORT_RX.match(line) for line in lines)
     counters_only = bool(lines) and all(_STATS_COUNTER_RX.match(line) for line in lines)
-    return bool(parse_show_info(show)[3] or (kernel is not None and kernel[0]) or (answered and not counters_only))
+    return bool(answered and (parse_show_info(show)[3] or (kernel is not None and kernel[0]) or not counters_only))
 
 def _kernel_counts_more(entry):
     """Whether the kernel's count (num_devices less its list, not its flags) has more devices missing than show."""
