@@ -57,36 +57,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Kind: deferred (0.49)
 - What the operator sees: on kernel 6.1 (btrfs-progs 6.2), a sprout (a filesystem grown from a seed with `btrfs device
   add`) mounted `-o degraded` while one of its own devices is gone from btrfs but still at its path (a loop device
-  detached with its node left; measured 2026-11-29) is shown with every device and no "missing", exit 0. A device of the
-  sprout wiped or swapped for a blank one has the same counts on 6.1 and was not run there. 0.46 the same. EL7 shows
-  "1 missing" and exits 1 for the same state.
+  detached with its node left; measured 2026-11-29) is shown with every device and no "missing", exit 0, as 0.46 does.
+  One wiped while attached shows "1 missing" and exits 1 (0.46 the same: btrfs-progs 6.2 marks it MISSING); one swapped
+  for a blank disk was not run. EL7 shows "1 missing" and exits 1 for the detached one too.
 - Why: statbtrfs counts a device as missing when the kernel's count of the filesystem's devices is above its list of
   the devices it has open. 6.1 lists the seed devices among the open ones and leaves them out of the count, so the
   list is as long as the count while one of the sprout's own devices is not open.
 - Plan: 6.1's per-device folders (`/sys/fs/btrfs/<fsid>/devinfo/<devid>/`) may tell a seed from a device added to it:
   measure them first (a seed's, a detached device's, a wiped one's), then count the sprout's own devices that are not
   open.
-- Revisit when: 0.49.
-
-### A replace's start can show its target as a missing device
-- Kind: deferred (0.49)
-- What the operator sees: a statbtrfs run that reads the kernel while a `btrfs replace start` sets up its target shows
-  "<paths>, 1 missing", the red note "btrfs has N of its N+1 devices open: …" and exit 1 on a healthy filesystem; the
-  next run does not (0.46: exit 0). It happens once per replace start. Measured 2026-11-29 by reading the kernel as
-  statbtrfs does, over and over, through 100 replace starts per setup: the kernel's count was above its list for a median
-  of 1.2 ms on EL7 (kernel 3.10.0-1160.119.1) and 0.9 ms on kernel 6.1, and at most 7.3 and 1.5 ms on an idle
-  filesystem. Under write load the longest on EL7 was 85 ms, and 150 ms with 10 ms of delay on every write of the disks;
-  6.1 stayed at 2.6 ms. With statbtrfs itself run 1825 times beside 80 replace starts under that load on EL7, 8 runs
-  said "1 missing" and exited 1; one of them also said "Could not read the device stats of 1 of the 3 devices" (device
-  stats ran before the target existed, `filesystem show` after: the commands run side by side, a few milliseconds
-  apart). A device added or removed as the commands run can give that note alone (not measured).
-- Why: the kernel adds the target to its device count first and links it into its list of open devices later (on EL7
-  after a transaction commit, which write load stretches). statbtrfs's read again comes microseconds later, so it covers
-  neither. No tell in what statbtrfs reads is exact: `btrfs filesystem show` is read before the kernel's count and can
-  predate the target, and on EL7 the replace's state turns to started only after the commit. A wait or a retry would
-  delay every run for an event that happens once per replace.
-- Plan: for 0.49, read the kernel's count before `btrfs filesystem show`, and when show lists a device with devid 0 (the
-  replace target) that the kernel's list does not hold, take it off the count; measure it through replace starts, a
-  cancelled replace and a finished one first. For the device stats note, read the three commands again once when show
-  and device stats disagree on the number of devices, as a scrub status that could not be read is (lesson 0.41).
 - Revisit when: 0.49.
