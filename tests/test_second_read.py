@@ -6,17 +6,18 @@ less the kernel's list) says more is missing than `btrfs filesystem show` does.
 
 Real, from runs on 2026-11-29 (kernel 6.1 with btrfs-progs 6.2; EL7, kernel 3.10.0-1160.119.1 with btrfs-progs 4.9.1),
 each a moment while a device was added, removed or replaced on a healthy filesystem: show's MISSING as a device is
-removed and the device stats that came with it (6.1), the device stats stopped at a replace's target (6.1), btrfs-progs
-4.9.1 aborting (EL7, the glibc lines cut after the backtrace). Made up from them: the empty-name "No such device" line
-beside counters (the run kept only statbtrfs's note, which quoted it), EL7's count above its list (the kernel's answer as
-measured at a replace start: 3 counted, 2 listed), the replies of the second read (the healthy filesystem's), and the
-filesystem's label."""
+removed and the device stats that came with it (6.1), the device stats stopped at a replace's target (6.1), the empty-name
+"No such device" line beside counters (6.1, as a device was added or removed), btrfs-progs 4.9.1 aborting (EL7, the glibc
+lines cut after the backtrace). Made up from them: EL7's count above its list (the kernel's answer as measured at a
+replace start: 3 counted, 2 listed), the replies of the second read (the healthy filesystem's), and the filesystem's
+label."""
 import types
 
 import pytest
 
 import statbtrfs
-from fakes import SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SCRUB_TIME_BASIC, install_mounts, uuid_for
+from fakes import (SCRUB_FAILED_LOCKED, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SCRUB_TIME_BASIC,
+                   install_mounts, uuid_for)
 
 
 def _counters(*devices):
@@ -164,6 +165,24 @@ def test_dash_d_settles_a_moment_at_the_end_of_dash_s_and_dash_w(monkeypatch, ca
     assert run.batches[-2:] == [["/mnt/b"], ["/mnt/b"]]  # the end's check, and its second read
 
 
+@pytest.mark.parametrize("moment", sorted(MOMENTS))
+def test_the_first_read_of_dash_w_settles_a_moment(monkeypatch, capsys, moment):
+    # No scrub is running: -w ends after its first read, which lands in the moment.
+    run = _run(monkeypatch, capsys, {"/mnt/a": [MOMENTS[moment][0], HEALTHY]}, ["-w", "-i", "1"])
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
+    assert _clean(run), run.out
+
+
+@pytest.mark.parametrize("moment", sorted(MOMENTS))
+def test_the_read_again_for_an_unclear_scrub_status_settles_a_moment_too(monkeypatch, capsys, moment):
+    # The scrub status could not be read at the first poll (locked): the poll after it lands in the moment, and is
+    # read again once more for that, so three batches.
+    polls = {"/mnt/a": [HEALTHY + (SCRUB_FAILED_LOCKED,), MOMENTS[moment][0] + (SCRUB_FINISHED_OK,), HEALTHY]}
+    run = _run(monkeypatch, capsys, polls)
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 3), run.out
+    assert _clean(run), run.out
+
+
 @pytest.mark.parametrize("mode", ["-s", "-w"])
 @pytest.mark.parametrize("moment", sorted(MOMENTS))
 def test_the_last_poll_of_dash_s_and_dash_w_settles_a_moment(monkeypatch, capsys, moment, mode):
@@ -235,7 +254,8 @@ def test_no_wait_where_the_kernel_flags_its_devices_or_counts_no_more_than_show(
 
 
 def test_a_stats_reply_shorter_than_shows_list_with_no_failed_line_is_read_once_and_healthy(monkeypatch, capsys):
-    # A replace's target shown by show and not yet by the device stats (EL7): the reply's own lines say nothing failed.
+    # A device added as the commands ran, shown by show and not yet by the device stats (a device add, seen on 6.1 and
+    # EL7): the reply's own lines say nothing failed.
     show = _show("94e3a23c-6018-4bbd-a027-c90f5def3bd6", "/dev/mapper/target", "/dev/loop0", "/dev/loop1")
     run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, (0, ["dm-0", "loop0", "loop1"], False))]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 1), run.out

@@ -121,7 +121,7 @@ def make_stats(*devices):
 
 # A query that failed for the second device of SHOW_MULTI_DEVICE: btrfs-progs prints the first device's counters and,
 # on stderr (after stdout in a reply), the error from cmds-device.c ("device stats ioctl failed on %s: %s", 4.9.1 and
-# 6.14 alike; 4.9.1 goes on to the next device, 6.14 stops). Made up: no run gave a failed query other than ENODEV (the
+# 6.2 alike; 4.9.1 goes on to the next device, 6.2 stops). Made up: no run gave a failed query other than ENODEV (the
 # kernel answers that for a device it keeps no counters of, which 0.48 reads as N/A, not a failed read: see
 # test_kernel_devices.py), so the reason on this line, "Operation not permitted", is only a plausible one.
 STATS_SECOND_DEVICE_FAILED = STATS_MULTI_DEVICE[:5] + [
