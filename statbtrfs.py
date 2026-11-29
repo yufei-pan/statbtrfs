@@ -960,8 +960,10 @@ def _last_line(reply):
     return next((line.strip() for line in reversed(reply) if line.strip()), None)
 
 def _because(reply):
-    """': <reply's last line>' for a note about a reply that could not be read, or '' for an empty reply."""
-    said = _last_line(reply)
+    """': <the reply's reason>' for a note about a reply that could not be read, or '' for an empty reply. The reason
+    is the reply's last line, but where EL7's btrfs-progs 4.9.1 aborted, glibc's abort line ("*** Error in `btrfs': ...",
+    the first of them), as the last line is then a row of glibc's memory map."""
+    said = next((line.strip() for line in reply if _STATS_ABORT_RX.match(line)), None) or _last_line(reply)
     return f": {said.rstrip('.')}" if said else ""
 
 def build_status(polled):

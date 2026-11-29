@@ -278,6 +278,43 @@ STATS_ABORTED_EARLY = [
     "btrfs(get_fs_info+0x268)[0x4671c8]",
 ]
 
+# EL7, btrfs-progs 4.9.1 under back-to-back device adds, as logged (stdout then stderr; some rows of the memory map left
+# out): glibc's abort line, its backtrace and its memory map, so the last line is a row of the map. A `device stats`
+# abort, and a `filesystem show` abort.
+_MEMORY_MAP_TAIL = """\
+7faad9cee000-7faad9d0e000 r-xp 00000000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9d0e000-7faad9f0d000 ---p 00020000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9f0d000-7faad9f0e000 r--p 0001f000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9f0e000-7faad9f0f000 rw-p 00020000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9f0f000-7faad9f24000 r-xp 00000000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
+7faad9f24000-7faada123000 ---p 00015000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
+7faada123000-7faada124000 r--p 00014000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
+7faada124000-7faada125000 rw-p 00015000 08:01 12583994                   /usr/lib64/libz.so.1.2.7"""
+_MEMORY_MAP_HEAD = """\
+======= Memory map: ========
+00400000-004a5000 r-xp 00000000 08:01 13198133                           /usr/sbin/btrfs
+006a4000-006a8000 r--p 000a4000 08:01 13198133                           /usr/sbin/btrfs
+006a8000-006aa000 rw-p 000a8000 08:01 13198133                           /usr/sbin/btrfs
+006aa000-006af000 rw-p 00000000 00:00 0
+01a96000-01ab7000 rw-p 00000000 00:00 0                                  [heap]
+7faad94ee000-7faad9503000 r-xp 00000000 08:01 12582995                   /usr/lib64/libgcc_s-4.8.5-20150702.so.1
+7faad9704000-7faad98c8000 r-xp 00000000 08:01 12583918                   /usr/lib64/libc-2.17.so
+7faad9ad2000-7faad9ae9000 r-xp 00000000 08:01 12583948                   /usr/lib64/libpthread-2.17.so"""
+_BACKTRACE = """\
+======= Backtrace: =========
+/lib64/libc.so.6(+0x7f474)[0x7faad9783474]
+/lib64/libc.so.6(+0x8156b)[0x7faad978556b]
+/lib64/libc.so.6(closedir+0xd)[0x7faad97c4f7d]
+btrfs(get_fs_info+0x268)[0x4671c8]
+btrfs[0x415913]
+btrfs(main+0x82)[0x411ba2]
+/lib64/libc.so.6(__libc_start_main+0xf5)[0x7faad9726555]
+btrfs[0x411ca8]"""
+STATS_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000760080 ***\n"
+                    f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
+SHOW_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000001a9f290 ***\n"
+                   f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
+
 
 REFUSED = ["sudo: a password is required"]
 
@@ -329,7 +366,24 @@ def test_run_as_root_any_reply_that_is_not_counters_only_is_read_again(monkeypat
 def test_run_as_root_a_failure_that_stays_is_counted_after_one_more_read(monkeypatch, capsys):
     run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, STATS_ABORTED_EARLY, OPEN)]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2)
-    assert "Could not read the device stats of /mnt/a: btrfs(get_fs_info+0x268)[0x4671c8]." in run.out
+    assert "Could not read the device stats of /mnt/a: *** Error in `btrfs': corrupted size vs. prev_size: " \
+           "0x0000000000caa080 ***." in run.out
+
+
+def test_a_device_stats_abort_that_stays_names_glibcs_abort_line_not_a_memory_map_row(monkeypatch, capsys):
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, STATS_ABORT_REAL, OPEN)]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2)
+    assert ("Could not read the device stats of /mnt/a: *** Error in `btrfs': corrupted size vs. prev_size: "
+            "0x0000000000760080 ***.") in run.out, run.out
+    assert not any("libz" in line for line in run.out)
+
+
+def test_a_filesystem_show_abort_names_glibcs_abort_line_not_a_memory_map_row(monkeypatch, capsys):
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(SHOW_ABORT_REAL, HEALTHY_STATS, OPEN)]})
+    assert run.code == statbtrfs.EXIT_FAILURE
+    assert ("Could not fetch complete info for /mnt/a: *** Error in `btrfs': corrupted size vs. prev_size: "
+            "0x0000000001a9f290 ***. Skipping...") in run.out, run.out
+    assert not any("libz" in line for line in run.out)
 
 
 def test_the_second_read_reads_everything_again_and_keeps_it_whole(monkeypatch, capsys):
