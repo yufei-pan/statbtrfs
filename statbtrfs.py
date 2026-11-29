@@ -829,8 +829,8 @@ def check_skipped(skipped):
     an unreadable status or device stats), or None. A healthy one stays out of the table, as -d documents."""
     if not skipped:
         return None
-    # Each is read again as a one-shot read is (reread_unclear), or a lock collision with another reader would
-    # fail a filesystem that is fine.
+    # Each is read again as a one-shot read is (reread_unclear), or a lock collision with another reader, or a device
+    # added as the commands ran, would fail a filesystem that is fine.
     statuses = [reread_unclear([polled[0]], build_status([polled])) for polled in poll_filesystems(skipped)]
     unhealthy = [status for status in statuses if status.problems or status.failures]
     if not unhealthy:
@@ -968,6 +968,11 @@ def build_status(polled):
             # says nothing about errors: not "0 errors".
             notes.append(f"{YELLOW}Could not read the device stats of {mounts}{_because(device_stats)}.{RESET}")
             failures.append(first)
+            if no_counters:
+                # btrfs-progs 6 stops at the first query that fails: the first device's, answered ENODEV for a moment
+                # while a replace starts or ends (measured on kernel 6.1), leaves no counters. With no ENODEV line it
+                # is a refusal or a failure of btrfs, which a read again repeats.
+                unsettled.append(first)
         elif len(read) + len(no_counters) < listed:
             # One device's query failed: the counters shown are the others', and its errors are not known.
             unread = listed - len(read) - len(no_counters)

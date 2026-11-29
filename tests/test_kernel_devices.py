@@ -204,6 +204,14 @@ def test_the_first_mount_that_answers_is_read(monkeypatch):
     assert asked == ["/mnt/a", "/mnt/b"]
 
 
+def test_a_count_above_the_list_is_read_once_there_and_again_only_by_the_reread(monkeypatch):
+    # The read again is reread_unclear's (a wait, then every command): not a second read of the kernel at once.
+    asked = []
+    monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: asked.append(mount) or (3, ["loop0", "loop1"]))
+    assert statbtrfs.read_kernel_devices({"mounts": ["/mnt/a"]}) == (3, ["loop0", "loop1"])
+    assert asked == ["/mnt/a"]
+
+
 # --- the ioctl and the folder ------------------------------------------------------------------------------------
 
 FSID = "07a139b2-f8eb-4804-83cc-84082d6bb89a"
@@ -252,10 +260,11 @@ EPERM_LOOP2 = "ERROR: device stats ioctl failed on /dev/loop2: Operation not per
 
 @pytest.mark.parametrize("kernel", [(1, ["loop1"]), None], ids=["kernel-answers", "kernel-cannot-be-asked"])
 def test_a_healthy_el7_sprout_is_not_a_failure_for_its_seeds_stats(monkeypatch, capsys, kernel):
-    code, rows, out = _run(monkeypatch, capsys, EL7_SPROUT_SHOW, EL7_SPROUT_STATS, kernel)
+    code, rows, out, waits = _run_polls(monkeypatch, capsys, [(EL7_SPROUT_SHOW, EL7_SPROUT_STATS, kernel)])
     assert code == statbtrfs.EXIT_OK  # 0.47: 2, "Could not read the device stats of 1 of the 2 devices"
     assert rows[0][1] == "/dev/loop0, /dev/loop1"
     assert out == ["TABLE", SPROUT_NOTE]
+    assert waits == []  # an excused query is nothing to read again
 
 
 @pytest.mark.parametrize("kernel", [(1, ["dm-0"]), None], ids=["kernel-answers", "kernel-cannot-be-asked"])
@@ -384,6 +393,38 @@ def test_the_second_read_is_the_one_counted_even_when_it_disagrees_otherwise(mon
     assert not any("devices open" in line for line in out)
     assert any(line.startswith(NOT_READ) for line in out)
     assert waits == [statbtrfs.REREAD_SECONDS] * statbtrfs.REREAD_COUNT
+
+
+STATS_STOPPED_AT_THE_FIRST = ["ERROR: device stats ioctl failed on /dev/mapper/b048rep: No such device"]
+
+
+def test_a_reply_with_no_counter_but_an_enodev_line_is_read_again_and_the_second_decides(monkeypatch, capsys):
+    # btrfs-progs 6 stops at the first query that fails: the first device's, for a moment (a replace's target, measured
+    # on kernel 6.1), and no counter is printed. The repeated read has them.
+    stopped = (EL7_REPLACING_SHOW, STATS_STOPPED_AT_THE_FIRST, (3, ["dm-0", "loop0", "loop1"]))
+    code, rows, out, waits = _run_polls(monkeypatch, capsys, [stopped, REPLACE_START_SETTLED])
+    assert code == statbtrfs.EXIT_OK
+    assert out == ["TABLE"]
+    assert waits == [statbtrfs.REREAD_SECONDS]
+
+
+def test_a_reply_with_no_counter_but_an_enodev_line_that_stays_is_counted_as_0_46_did(monkeypatch, capsys):
+    stopped = (EL7_REPLACING_SHOW, STATS_STOPPED_AT_THE_FIRST, (3, ["dm-0", "loop0", "loop1"]))
+    code, rows, out, waits = _run_polls(monkeypatch, capsys, [stopped])
+    assert code == statbtrfs.EXIT_FAILURE
+    assert rows[0][3:8] == ["N/A"] * 5
+    assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on /dev/mapper/b048rep: "
+            "No such device.") in out
+    assert waits == [statbtrfs.REREAD_SECONDS] * statbtrfs.REREAD_COUNT
+
+
+def test_a_reply_with_no_counter_at_all_is_not_read_again(monkeypatch, capsys):
+    # sudo refused the command, or btrfs failed: no device is known to be missing or unread, and a repeat gets the same
+    # reply (a wait would only slow the run by 1.5 s).
+    code, rows, out, waits = _run_polls(monkeypatch, capsys, [(HEALTHY_SHOW, ["sudo: a password is required"], None)])
+    assert code == statbtrfs.EXIT_FAILURE
+    assert "Could not read the device stats of /mnt/a: sudo: a password is required." in out
+    assert waits == []
 
 
 def test_a_disagreement_is_read_again_by_dash_d_too(monkeypatch, capsys):
