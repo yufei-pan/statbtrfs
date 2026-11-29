@@ -520,25 +520,25 @@ def forced_state(fs, candidates):
 # mount with no reboot since the filesystem was last mounted whole (EL7's 3.10.0-1160.119.1). With 6.2 on kernel 6.1
 # the wiped and swapped devices show as MISSING; the detached loop device, with its node left, is shown present. The
 # kernel tells it, and answers a user who is not root:
-# - From kernel 5.6, its own word per device: /sys/fs/btrfs/<fsid>/devinfo/<devid>/missing reads 1 for a device it
-#   does not have open. Measured on 6.1: 1 in every such state, a sprout's own device among them; a seed device has a
-#   folder of its own there, with 0; never 1 for a healthy device (0 of 5,059,159 reads beside 110 replace starts and
-#   250 device adds and removes).
+# - From kernel 5.6, /sys/fs/btrfs/<fsid>/devinfo/ has a folder per device the filesystem has (devid, a replace's target
+#   as 0), and devices/ a link per device it has open (loop0, sdb1, dm-3): the devices not open are the folders less
+#   the links. Not devinfo/<devid>/missing: kernel 6.1 clears that flag when a scan sees the device again, without
+#   opening it, so a raid1 mounted degraded whose second disk came back showed none missing.
 # - Older kernels (EL7) have no devinfo: there BTRFS_IOC_FS_INFO's num_devices (missing devices and a replace target
-#   in, seed devices out) less its list of the devices it has open, /sys/fs/btrfs/<fsid>/devices/ (one entry each:
-#   loop0, sdb1, dm-3). show's Total devices is not the count to compare: it adds seed devices, which EL7 leaves out of
-#   that list for a sprout mounted again.
+#   in, seed devices out) less the links. show's Total devices is not the count to compare: it adds seed devices,
+#   which EL7 leaves out of that list for a sprout mounted again.
 # A device that failed while mounted stays open to the kernel (EL7 and 6.1), where show marks it missing: the larger of
-# the two counts stands. Measured on both kernels, 2026-11-29.
+# the two counts stands. A remove drops the link, then the folder (btrfs_sysfs_remove_device): for that moment the
+# count is one above, which the second read is for.
 BTRFS_IOC_FS_INFO = 0x8400941f  # _IOR(0x94, 31, struct btrfs_ioctl_fs_info_args): 1024 bytes, num_devices at 8, fsid at 16
 SYS_FS_BTRFS = '/sys/fs/btrfs'
 
 def kernel_devices(mount):
     """(how many of its devices btrfs does not have open, the names of those it has open, flagged) of the filesystem
     mounted at mount, or None where the kernel can't be asked (the mount does not open for this user, not Linux, a
-    kernel or a container without that folder). flagged: the count is the kernel's own flag per device (devinfo/);
-    else it is num_devices less the list, which a device added or a replace's target raises for a moment on EL7 (the
-    kernel counts it before it lists it): poll_filesystems() reads that again after KERNEL_SETTLE_SECONDS."""
+    kernel or a container without that folder). flagged: the count is devinfo/'s folders less the list (a kernel with
+    devinfo); else it is num_devices less the list, which a device added or a replace's target raises for a moment on
+    EL7 (the kernel counts it before it lists it): poll_filesystems() reads that again after KERNEL_SETTLE_SECONDS."""
     try:
         fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
@@ -550,17 +550,10 @@ def kernel_devices(mount):
         folder = os.path.join(SYS_FS_BTRFS, f"{fsid[:8]}-{fsid[8:12]}-{fsid[12:16]}-{fsid[16:20]}-{fsid[20:]}")
         opened = sorted(os.listdir(os.path.join(folder, 'devices')))
         try:
-            devids = os.listdir(os.path.join(folder, 'devinfo'))
+            devinfo = len(os.listdir(os.path.join(folder, 'devinfo')))
         except OSError:
             return max(int.from_bytes(args[8:16], sys.byteorder) - len(opened), 0), opened, False
-        missing = 0
-        for devid in devids:
-            try:
-                with open(os.path.join(folder, 'devinfo', devid, 'missing')) as flag:
-                    missing += flag.read().strip() == '1'
-            except OSError:
-                pass  # the device left the filesystem as it was read: gone, not missing
-        return missing, opened, True
+        return max(devinfo - len(opened), 0), opened, True
     except OSError:
         return None
     finally:

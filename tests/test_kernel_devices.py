@@ -259,17 +259,21 @@ def _sysfs(monkeypatch, tmp_path, opened, flags=None, fsid=FSID):
     return folder
 
 
-# The 6.1 folders as listed on 2026-11-29: num_devices, devices/, devinfo/<devid>/missing.
+# The 6.1 folders as listed on 2026-11-29: num_devices, devices/, devinfo/<devid>/missing (written, never read).
 @pytest.mark.parametrize("num_devices, opened, flags, expected", [
     (2, ["loop0"], {"1": "0", "2": "1"}, (1, ["loop0"], True)),
+    (2, ["loop0"], {"1": "0", "2": "0"}, (1, ["loop0"], True)),
     (2, ["loop0", "loop1"], {"1": "0", "2": "0", "3": "1"}, (1, ["loop0", "loop1"], True)),
     (1, ["loop0", "loop1"], {"1": "0", "2": "0"}, (0, ["loop0", "loop1"], True)),
     (3, ["dm-0", "loop0", "loop1"], {"0": "0", "1": "0", "2": "0"}, (0, ["dm-0", "loop0", "loop1"], True)),
-], ids=["detached-device", "sprout-with-its-own-device-detached", "sprout-healthy", "replace-target"])
-def test_kernel_devices_reads_the_kernels_flag_of_each_device_where_devinfo_is(monkeypatch, tmp_path, num_devices,
-                                                                               opened, flags, expected):
-    # The sprout's seed (devid 1) has a folder of its own with 0; its own detached device (devid 3) has 1, where the
-    # count (num_devices 2 less the 2 listed) says none. A replace's target is devid 0, with 0.
+], ids=["detached-device", "device-back-and-flag-cleared-by-a-scan", "sprout-with-its-own-device-detached",
+        "sprout-healthy", "replace-target"])
+def test_kernel_devices_counts_devinfos_folders_less_the_links_where_devinfo_is(monkeypatch, tmp_path, num_devices,
+                                                                                opened, flags, expected):
+    # Kernel 6.1 clears the missing flag when a scan sees a degraded raid1's second disk again, without opening it:
+    # devid 2 has flag 0 and no link in devices/ (the real folders of that state), and is still not open. The sprout's
+    # seed (devid 1) has a folder and a link, its own detached device (devid 3) a folder and no link, where num_devices
+    # 2 less the 2 links says none. A replace's target is devid 0, with a link.
     _sysfs(monkeypatch, tmp_path, opened, flags)
     _fake_fs_info(monkeypatch, num_devices)
     assert real_kernel_devices(str(tmp_path)) == expected
@@ -289,17 +293,11 @@ def test_kernel_devices_counts_num_devices_less_the_list_where_there_is_no_devin
     assert real_kernel_devices(str(tmp_path)) == expected
 
 
-def test_a_devinfo_entry_gone_as_it_is_read_is_not_counted_missing(monkeypatch, tmp_path):
-    # devid 3 left the filesystem between the listing and the read of its flag (a device removed): gone, not missing.
-    folder = _sysfs(monkeypatch, tmp_path, ["loop0", "loop1"], {"1": "0", "2": "0"})
-    _fake_fs_info(monkeypatch, 3)
-    real_listdir = os.listdir
-
-    def listdir(path):
-        names = real_listdir(path)
-        return names + ["3"] if str(path) == str(folder / "devinfo") else names
-
-    monkeypatch.setattr(statbtrfs.os, "listdir", listdir)
+def test_a_link_with_no_folder_yet_or_any_more_is_not_counted_missing_and_never_below_zero(monkeypatch, tmp_path):
+    # A device added links first and gets its folder after, a removed one loses its link first: devices/ is read first,
+    # so a device that went between the two readings is one link too many, not a device missing.
+    _sysfs(monkeypatch, tmp_path, ["loop0", "loop1"], {"1": "0"})
+    _fake_fs_info(monkeypatch, 2)
     assert real_kernel_devices(str(tmp_path)) == (0, ["loop0", "loop1"], True)
 
 
