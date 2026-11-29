@@ -52,3 +52,15 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   statbtrfs as root avoids it.
 - Revisit when: an operator hits it on a setup where statbtrfs can't run as root.
 - Approved: 2026-11-08, the user chose "Approve (Recommended)".
+
+### `btrfs filesystem show` aborts under back-to-back device adds (EL7)
+- Kind: deferred (0.50)
+- What the operator sees: on EL7 (btrfs-progs 4.9.1), while devices are added and removed with no pause between, `btrfs
+  filesystem show` can abort (glibc's heap check): "Could not fetch complete info for <mount> …" and exit 2, once in a
+  few dozen runs of a loop of nothing but adds and removes (measured as root: 88 of 5,449 runs in 0.49, 203 of 5,478 in
+  0.46). The next run is fine. 0.49 reads `device stats` again but not a show reply with no filesystem in it.
+- Why: the second read is triggered by what a reading says about a device or about its `device stats` reply. A show reply
+  with no filesystem has neither. Behind the per-command sudo fallback such a reply can be sudo's refusal, which each
+  counts as a failed login, so it is not read again there.
+- Plan: as root, read again a show reply with no filesystem in it, in the one second read every mode makes.
+- Revisit when: 0.50 is built.
