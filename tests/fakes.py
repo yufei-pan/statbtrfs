@@ -113,11 +113,17 @@ SHOW_DEGRADED_OLD_REAL = [
 STATS_DEGRADED_OLD_REAL = [f"[/tmp/b047/nodes/a{n}].{name:<16} 0" for n in (1, 2) for name in
                            ("write_io_errs", "read_io_errs", "flush_io_errs", "corruption_errs", "generation_errs")]
 
+def make_stats(*devices):
+    """`btrfs device stats` output for these devices, every counter 0."""
+    return [f"[{device}].{name:<16} 0" for device in devices for name in
+            ("write_io_errs", "read_io_errs", "flush_io_errs", "corruption_errs", "generation_errs")]
+
+
 # A query that failed for the second device of SHOW_MULTI_DEVICE: btrfs-progs prints the first device's counters and,
 # on stderr (after stdout in a reply), the error from cmds-device.c ("device stats ioctl failed on %s: %s", 4.9.1 and
-# 6.14 alike; 4.9.1 goes on to the next device, 6.14 stops). Not seen for real for one device only: the kernel answers
-# ENODEV for a device it keeps no counters of (0.48 reads that as N/A, not a failed read: see test_kernel_devices.py),
-# and EPERM, which fails every device of a run that is not root, is the message of this line, made up for one.
+# 6.14 alike; 4.9.1 goes on to the next device, 6.14 stops). Made up: no run gave a failed query other than ENODEV (the
+# kernel answers that for a device it keeps no counters of, which 0.48 reads as N/A, not a failed read: see
+# test_kernel_devices.py), so the reason on this line, "Operation not permitted", is only a plausible one.
 STATS_SECOND_DEVICE_FAILED = STATS_MULTI_DEVICE[:5] + [
     "ERROR: device stats ioctl failed on /dev/nvme1n1: Operation not permitted"]
 

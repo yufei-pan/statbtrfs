@@ -20,6 +20,7 @@ from fakes import (
     FakeBtrfs,
     install_status,
     make_show,
+    make_stats,
     uuid_for,
 )
 
@@ -53,7 +54,7 @@ def test_exit_ok_when_healthy(monkeypatch):
     [
         (make_show(uuid_for(1), "/dev/nvme0n1", "/dev/nvme1n1"), STATS_MULTI_DEVICE, SCRUB_FINISHED_OK),
         (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_ERRORS),
-        (SHOW_DEGRADED, STATS_ZERO, SCRUB_FINISHED_OK),
+        (SHOW_DEGRADED, make_stats("/dev/nvme0n1", "/dev/nvme1n1"), SCRUB_FINISHED_OK),
     ],
     ids=["device-errors", "scrub-errors", "degraded"],
 )
@@ -144,6 +145,7 @@ def test_a_scrub_status_that_could_not_be_read_is_noted_with_what_was_said(monke
 def test_device_stats_that_lack_a_missing_devices_counters_are_noted(monkeypatch, capsys):
     # A degraded mount (show counts the device as missing) whose missing device's query failed: the missing device
     # counts among the filesystem's devices.
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)  # the re-reads
     stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/b047/nodes/a2: "
                                            "Operation not permitted"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
@@ -160,7 +162,7 @@ def test_a_missing_device_whose_query_failed_with_enodev_is_counted_missing_not_
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
     assert capsys.readouterr().out.splitlines() == [
-        "TABLE", "/mnt/a: error counters N/A for /tmp/b047/nodes/a2 (btrfs keeps none)."]
+        "TABLE", "/mnt/a: error counters N/A for /tmp/b047/nodes/a2 (btrfs answered \"No such device\")."]
     assert rows[0][1].endswith(", 1 missing")
 
 
@@ -168,6 +170,7 @@ def test_a_missing_device_whose_query_failed_with_enodev_is_counted_missing_not_
 @pytest.mark.parametrize("stats_b, code", [(STATS_ZERO, statbtrfs.EXIT_FAILURE),
                                            (STATS_NONZERO_SDA, statbtrfs.EXIT_PROBLEMS)], ids=["zero", "errors"])
 def test_device_stats_of_some_devices_only_are_noted(monkeypatch, capsys, stats_b, code):
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)  # the re-reads
     show = make_show(uuid_for(1), "/dev/sda1", "/dev/sdb1")
     stats = stats_b + ["ERROR: device stats ioctl failed on /dev/sdb1: Operation not permitted"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
