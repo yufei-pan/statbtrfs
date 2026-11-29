@@ -16,6 +16,8 @@ from fakes import (
     STATS_SPACE_PATH,
     STATS_ZERO,
     SCRUB_FAILED_LOCKED_WARNING,
+    SCRUB_FAILED_READ,
+    SCRUB_FAILED_READ_MODERN,
     SCRUB_OLD_INTERRUPTED,
     FakeBtrfs,
     install_status,
@@ -134,7 +136,10 @@ def test_a_filesystem_that_could_not_be_read_is_noted_with_what_was_said(monkeyp
 
 @pytest.mark.parametrize("scrub, said", REFUSALS[:4] + [
     pytest.param(SCRUB_FAILED_LOCKED_WARNING, ": WARNING: failed to open status file: Resource temporarily unavailable",
-                 id="locked")])
+                 id="locked"),
+    pytest.param(SCRUB_FAILED_READ, ": WARNING: failed to read status: Connection reset by peer", id="failed-read"),
+    pytest.param(SCRUB_FAILED_READ_MODERN, ": WARNING: failed to read status: Connection reset by peer",
+                 id="failed-read-modern")])
 def test_a_scrub_status_that_could_not_be_read_is_noted_with_what_was_said(monkeypatch, capsys, scrub, said):
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)  # the re-reads
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, scrub)})
