@@ -433,7 +433,7 @@ def test_scrub_summary_with_a_skipped_filesystem_that_cannot_be_read_is_not_gree
 @pytest.mark.parametrize("stats_a", [
     ["sudo: a password is required"],
     [line.replace("/dev/sda1", "/dev/nvme0n1") for line in STATS_ZERO] + [
-        "ERROR: device stats ioctl failed on /dev/nvme1n1: No such device"],
+        "ERROR: device stats ioctl failed on /dev/nvme1n1: Operation not permitted"],
 ], ids=["unreadable", "one-device-of-two"])
 def test_scrub_summary_says_a_skipped_filesystem_with_only_failures_could_not_be_checked(monkeypatch, capsys, stats_a):
     # Nothing was found wrong with it: 0.46 said it "has a problem".

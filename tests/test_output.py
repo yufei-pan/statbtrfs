@@ -144,10 +144,24 @@ def test_a_scrub_status_that_could_not_be_read_is_noted_with_what_was_said(monke
 def test_device_stats_that_lack_a_missing_devices_counters_are_noted(monkeypatch, capsys):
     # A degraded mount (show counts the device as missing) whose missing device's query failed: the missing device
     # counts among the filesystem's devices.
-    stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/b047/nodes/a2: No such device"]
+    stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/b047/nodes/a2: "
+                                           "Operation not permitted"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
     assert _run(monkeypatch, []) == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
     assert "Could not read the device stats of 1 of the 2 devices of /mnt/a: ERROR:" in capsys.readouterr().out
+
+
+def test_a_missing_device_whose_query_failed_with_enodev_is_counted_missing_not_unread(monkeypatch, capsys):
+    # The reply is made up (EL7 keeps counters for its own missing devices): ENODEV is N/A, and `missing` counts it.
+    stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/b047/nodes/a2: No such device"]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
+    assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
+    assert capsys.readouterr().out.splitlines() == [
+        "TABLE", "/mnt/a: error counters N/A for /tmp/b047/nodes/a2 (btrfs keeps none)."]
+    assert rows[0][1].endswith(", 1 missing")
 
 
 # A reply with the counters of some devices only: the others' query failed. What was read is shown and counts.
@@ -155,14 +169,14 @@ def test_device_stats_that_lack_a_missing_devices_counters_are_noted(monkeypatch
                                            (STATS_NONZERO_SDA, statbtrfs.EXIT_PROBLEMS)], ids=["zero", "errors"])
 def test_device_stats_of_some_devices_only_are_noted(monkeypatch, capsys, stats_b, code):
     show = make_show(uuid_for(1), "/dev/sda1", "/dev/sdb1")
-    stats = stats_b + ["ERROR: device stats ioctl failed on /dev/sdb1: No such device"]
+    stats = stats_b + ["ERROR: device stats ioctl failed on /dev/sdb1: Operation not permitted"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
     rows = []
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == code
     assert ("Could not read the device stats of 1 of the 2 devices of /mnt/a: ERROR: device stats ioctl failed on "
-            "/dev/sdb1: No such device." in capsys.readouterr().out)
+            "/dev/sdb1: Operation not permitted." in capsys.readouterr().out)
     counts = [statbtrfs.color_error_count(n) for n in (0, 3, 0, 12, 1)] if stats_b is STATS_NONZERO_SDA else \
         [statbtrfs.color_error_count(0)] * 5
     assert [row[3:8] for row in rows] == [counts]
