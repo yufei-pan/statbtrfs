@@ -7,13 +7,14 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - What the operator sees: run as a non-root user who can't re-exec statbtrfs under sudo, so that each btrfs
   command runs through `sudo`, whose rule for btrfs has NOPASSWD, with btrfs-progs missing (or not on sudo's PATH):
   statbtrfs prints "Could not fetch complete info for <mount>: sudo: a password is required. Skipping…" and exits 2,
-  instead of "btrfs not found on PATH: …". With a password rule, from 0.47 the note ends with sudo's own "sudo:
+  instead of "btrfs not found on PATH: …". With a password rule, from 0.49 the note ends with sudo's own "sudo:
   btrfs: command not found" while the password asked at the start is remembered (measured on sudo 1.8.23, 1.9.5,
   1.9.9 and 1.9.16, 2026-11-26), and with "sudo: a password is required" where nothing is remembered (cron, a
   background run, an expired sign-in; measured on sudo 1.9.16).
 - Why: sudo exits 1, not 127, for a missing command, and statbtrfs checks its own PATH only. A command that matches
-  no rule makes sudo want a password before it says the command was not found, and `sudo -n` (on a terminal, and
-  with no terminal where sudo could not run the first `btrfs filesystem show`) says only that. Telling the case apart would take
+  no rule makes sudo want a password before it says the command was not found, and `sudo -n` then says only "a
+  password is required" (on a terminal, and with no terminal where the first `btrfs filesystem show` could not run
+  through plain sudo). Telling the case apart would take
   another command and code path (asking sudo's PATH) for a rare setup.
 - Revisit when: someone hits it.
 - Approved: 2026-10-23, the user chose "Known limitation (Recommended)".
