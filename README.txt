@@ -41,22 +41,21 @@ Known limitations (see docs/limitations.md):
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
 
-Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
+Upgrading to 0.49 from 0.46 (0.47 and 0.48 were not released; 0.49 carries their changes):
   - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (a
     device wiped, or swapped for a blank one at the same name, or a loop device detached, then a degraded mount
-    with no reboot since the filesystem was last mounted whole): "<paths>, 1 missing", a note naming the devices
-    btrfs has open, and exit 1, where 0.46 showed every device present, with exit 0 (2 after a scrub that did not
-    complete). statbtrfs asks the kernel for its count and its list of open devices (an ioctl on the mount,
-    /sys/fs/btrfs/<fsid>/devices/); where it can't, it counts from `btrfs filesystem show` alone, as before. When
-    the commands and the kernel disagree on a filesystem's devices (one is added, removed or replaced as they run),
-    the one-shot table, -d and -w's first read read again, up to 3 times 0.5 s apart, and count the last read. No
-    poll of -s reads again; -w's polls after its first do not; the last poll of either sets the exit code: if it
-    lands in a device change, it can say "1 missing" (exit 1) or "Could not read the device stats" (exit 2) on a
-    healthy filesystem (deferred, see docs/limitations.md). A disagreement that stays (a device that really is not
-    open, a device stats query that keeps failing, a device stats reply with no counter and a "No such device" line)
-    makes such a read take 1.5 s longer. One case is not counted yet (deferred, docs/limitations.md): on kernel
-    6.1, a sprout's own device (a filesystem grown from a seed) that is gone from btrfs but whose node is still in
-    place, a detached loop device for one.
+    with no reboot since the filesystem was last mounted whole; a sprout's own device too): "<paths>, 1 missing", a
+    note "btrfs does not have 1 of its devices open (open: …)", and exit 1, where 0.46 showed every device present,
+    with exit 0 (2 after a scrub that did not complete). statbtrfs asks the kernel: from kernel 5.6 its own flag per
+    device (/sys/fs/btrfs/<fsid>/devinfo/), on older kernels (EL7) its count less its list of the devices it has
+    open; where it can't ask, it counts from `btrfs filesystem show` alone, as before.
+  - While a device is added, removed or replaced, btrfs's commands can answer for a moment as if one were gone. So a
+    filesystem whose reading says a device is missing, or whose device stats came back with anything but counters, is
+    read once more, at once, and the second reading counts: in every read (the table, -d, each poll of -s and -w),
+    all such filesystems together. On EL7, where the kernel's count says more is missing than show does, it waits
+    0.5 s first. A device that really is missing makes each read one round of commands longer (on EL7, 0.5 s longer
+    where only the kernel sees it). Behind the per-command sudo fallback, a device stats reply with no line of btrfs's
+    own (sudo's refusal) is not asked again.
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
     session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
@@ -73,13 +72,13 @@ Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
   - The notes about what could not be read name what sudo or btrfs said: "Could not fetch complete info for
     <mount>: sudo: a password is required. Skipping...", "Could not read the device stats of <mount>: Sorry, user …
     is not allowed to execute …", "Could not read the scrub status of <mount>: WARNING: failed to open status file …".
-  - Device stats are read for a device path that holds a space (0.46 skipped them: 0 errors, or N/A). A reply that
-    lacks a device's counters (its query failed) now adds "Could not read the device stats of N of the M devices of
-    <mount>: …" and exit 2 (1 when a problem is found), where 0.46 showed the other devices' sum as the whole. A
-    device whose query btrfs answered with "No such device" (EL7 does so for a sprout's seed device) gets a note
-    instead, "error counters N/A for <device>", and no exit 2; when every query is answered so, no counters were read
-    at all: "Could not read the device stats of <mount>: <the reply's last line>" (the "No such device" line itself),
-    exit 2, as in 0.46, which printed no reason.
+  - Device stats are read for a device path that holds a space (0.46 skipped them: 0 errors, or N/A). A device whose
+    query btrfs says failed now adds "Could not read the device stats of every device of <mount>: <btrfs's line>" and
+    exit 2 (1 when a problem is found), where 0.46 showed the other devices' sum as the whole. A device whose query
+    btrfs answered with "No such device" (EL7 does so for a sprout's seed device) gets a note instead, "error counters
+    N/A for <device>", and no exit 2; when every query is answered so, no counters were read at all: "Could not read
+    the device stats of <mount>: <the reply's last line>" (the "No such device" line itself), exit 2, as in 0.46,
+    which printed no reason.
   - -s -d: a skipped filesystem that could not be checked ends "skipped by -d, but it could not be checked: see the
     notes above", where 0.46 said "it has a problem"; one whose `btrfs filesystem show` failed now counts in "N
     skipped by -d need attention".
