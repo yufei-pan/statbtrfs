@@ -52,11 +52,11 @@ Upgrading to 0.48 from 0.46 (0.47 was not released; 0.48 carries its changes):
     the one-shot table, -d and -w's first read read again, up to 3 times 0.5 s apart, and count the last read. No
     poll of -s reads again; -w's polls after its first do not; the last poll of either sets the exit code: if it
     lands in a device change, it can say "1 missing" (exit 1) or "Could not read the device stats" (exit 2) on a
-    healthy filesystem (deferred, see docs/limitations.md). A disagreement that stays (a device that really is not open, a device stats query that
-    keeps failing, a device stats reply with no counter and a "No such device" line) makes such a read take 1.5 s
-    longer. One case is not counted yet (deferred, docs/limitations.md): on kernel 6.1, a sprout's own
-    device (a filesystem grown from a seed) that is gone from btrfs but whose node is still in place, a detached
-    loop device for one.
+    healthy filesystem (deferred, see docs/limitations.md). A disagreement that stays (a device that really is not
+    open, a device stats query that keeps failing, a device stats reply with no counter and a "No such device" line)
+    makes such a read take 1.5 s longer. One case is not counted yet (deferred, docs/limitations.md): on kernel
+    6.1, a sprout's own device (a filesystem grown from a seed) that is gone from btrfs but whose node is still in
+    place, a detached loop device for one.
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
     with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
     session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
