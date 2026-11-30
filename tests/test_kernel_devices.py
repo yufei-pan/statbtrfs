@@ -25,6 +25,7 @@ import statbtrfs
 from fakes import SCRUB_NEVER, install_mounts
 
 real_kernel_devices = statbtrfs.kernel_devices
+real_kernel_fs_info = getattr(statbtrfs, "kernel_fs_info", None)  # conftest replaces both for the other tests
 
 
 def _counters(device, write=0, read=0, flush=0, corruption=0, generation=0):
@@ -235,6 +236,7 @@ def _fake_fs_info(monkeypatch, num_devices, fsid=FSID, error=None):
         buf[8:16] = num_devices.to_bytes(8, statbtrfs.sys.byteorder)
         buf[16:32] = bytes.fromhex(fsid.replace("-", ""))
     monkeypatch.setattr(statbtrfs.fcntl, "ioctl", ioctl)
+    monkeypatch.setattr(statbtrfs, "kernel_fs_info", real_kernel_fs_info, raising=False)
 
 
 def _sysfs(monkeypatch, tmp_path, opened, flags=None, fsid=FSID):
