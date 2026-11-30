@@ -45,6 +45,16 @@ Known limitations (see docs/limitations.md):
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
     running statbtrfs as root, avoids it.
 
+Upgrading to 0.50 from 0.49:
+  - A `btrfs filesystem show` reply with no filesystem in it is read once more too, in the same second read (the
+    table, -d, each poll of -s and -w). On EL7, btrfs-progs 4.9.1 can abort in `filesystem show` while devices are
+    added back to back: 0.49 then said "Could not fetch complete info for <mount>: *** Error in `btrfs': …" and
+    exited 2 on a healthy filesystem. Behind the per-command sudo fallback, only a reply that holds that glibc line
+    (a line btrfs wrote) is read again, beside a device stats reply btrfs wrote; one with no line of btrfs's (sudo's
+    refusal) is not asked again. A reply that stays costs each read one more round of commands.
+  - The embedded multiCMD is now 1.75. It runs whenever the installed multiCMD is older than 1.75, missing, or
+    fails to import. Reports and exit codes do not change.
+
 Upgrading to 0.49 from 0.46:
   - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (on
     EL7: a device wiped, or swapped for a blank one at the same name, or a loop device detached, then a degraded
