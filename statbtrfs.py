@@ -675,9 +675,9 @@ def _has_filesystem(show):
 def _show_answered(show):
     """Whether a `btrfs filesystem show` reply is btrfs's, so that asking for it again can't be refused: run as root, any
     reply; behind the per-command sudo fallback, one with the filesystem in it or EL7's glibc abort line (lines btrfs
-    wrote, which sudo never does). Any other reply there is never asked again, and nothing beside it is (_unclear):
-    sudo's refusal, and an empty one (on EL7 at a terminal glibc writes its abort to the terminal), which can't be told
-    from it, as each refusal can count as a failed login; and btrfs's own "ERROR:" line, which is btrfs's but not a
+    wrote, which sudo never does). Any other reply there is never asked again, and nothing beside it is (_unclear), as
+    each refusal of sudo can count as a failed login: sudo's refusal; an empty reply (on EL7 at a terminal glibc writes
+    its abort to the terminal), which can't be told from it; and btrfs's own "ERROR:" line, which is btrfs's but not a
     shape this rule matches: it recognizes the two above, not btrfs's error texts, which statbtrfs does not control.
     One with no filesystem in it that is btrfs's is read again once, at discovery (discover_filesystems) and in each
     read (poll_filesystems)."""

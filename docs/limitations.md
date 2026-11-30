@@ -98,8 +98,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   another failed login with pam_faillock; statbtrfs gets no exit code from the commands it runs through the
   fallback, and telling sudo's words from a crash's would mean matching text it does not control. That holds for
   btrfs's own "ERROR:" line of `filesystem show` too: it is btrfs's, but the rule recognizes there only the
-  filesystem and glibc's abort line, not btrfs's error texts. (2) is that trade: 0.50 asked a refused show once more
-  where another reading asked for a second read, the failed login 0.51 no longer counts.
+  filesystem and glibc's abort line, not btrfs's error texts. (2) is that trade: an empty reply can't be told from
+  sudo's refusal, and 0.50 asked a refused show once more where another reading asked for a second read, the failed
+  login 0.51 no longer counts.
 - Revisit when: the command runner carries an exit code, or someone hits it. For (1), also when grouping the mounts
   by the kernel's own fsid at discovery (`BTRFS_IOC_FS_INFO`, which `kernel_devices()` already reads) is built: with
   `filesystem show` only for a mount that does not open, no show abort at discovery could split a filesystem in any
