@@ -77,7 +77,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the note). On EL7 at a terminal, glibc writes btrfs-progs 4.9.1's abort line to the terminal, not into the reply
   (sudo drops `LIBC_FATAL_STDERR_`, which statbtrfs sets as root), so a device stats abort there with no counter
   before it is this case too (measured on EL7 on a terminal: an empty reply, the dump on the terminal). Run as root,
-  every reply that is not counters only is read again. Since 0.50 the same holds for a `btrfs filesystem show` reply
+  every reply that is not counters only is read again. Since 0.51 the same holds for a `btrfs filesystem show` reply
   with no filesystem in it: behind the fallback only one holding glibc's abort line is read again; any other (sudo's
   refusal, an empty one, or btrfs's own "ERROR:" line) is not: "Could not fetch complete info for <mount>", exit 2,
   as in 0.49. Run as root, every such show reply is read again. Two results of this, widened on 2026-11-30:
@@ -103,8 +103,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   login 0.51 no longer counts.
 - Revisit when: the command runner carries an exit code, or someone hits it. For (1), also when grouping the mounts
   by the kernel's own fsid at discovery (`BTRFS_IOC_FS_INFO`, which `kernel_devices()` already reads) is built: with
-  `filesystem show` only for a mount that does not open, no show abort at discovery could split a filesystem in any
-  setup.
+  `filesystem show` only for a mount that does not open, a show abort at discovery could then split only a mount
+  that does not open.
 - Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation. Widened to `filesystem
   show` replies: chief's decision, 2026-11-30 (C328), not the user's words. Widened on 2026-11-30 to a show at
   discovery that is not read whole and to one poll shape worse than 0.50: chief's decision, 2026-11-30 (C340), not

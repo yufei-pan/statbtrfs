@@ -116,8 +116,8 @@ def test_run_as_root_any_show_reply_with_no_filesystem_at_discovery_is_read_agai
 def test_behind_sudo_a_show_reply_of_sudos_at_discovery_is_not_asked_again(monkeypatch, reply):
     # Neither the filesystem nor glibc's abort line: an empty reply and sudo's refusal can't be told apart, and each
     # refusal can count as a failed login; btrfs's own "ERROR:" line is btrfs's, but the rule does not match btrfs's
-    # error texts. One batch, and the mount on its own, as in 0.50 (the poll then says "Could not fetch complete
-    # info" for it).
+    # error texts. One batch, and the mount on its own, as in 0.50 (for a refused or ERROR reply the poll then says "Could
+    # not fetch complete info" for it).
     shows = {m: [s] for m, s in SUBVOL_SHOWS.items()}
     shows["/home"] = [reply, SUBVOL_SHOWS["/home"]]
     by_uuid, batches = _discover(monkeypatch, shows, sudo=True)
