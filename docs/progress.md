@@ -12,7 +12,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 
 
 
-- **An idea for a later version, measured first: group mounts at discovery by the kernel's own fsid** (`BTRFS_IOC_FS_INFO`, which `kernel_devices()` already reads), with `filesystem show` only for a mount that does not open, so no show abort can split a filesystem at discovery in any setup (0.51's final review, from reading; it touches the btrfs-not-found check and many test fakes). State: not started. From: 0.51's final review (2026-11-30), not asked.
+- **An idea for a later version, measured first: group mounts at discovery by the kernel's own fsid** (`BTRFS_IOC_FS_INFO`, which `kernel_devices()` already reads), with `filesystem show` only for a mount that does not open, so no show abort can split a filesystem at discovery in any setup (0.51's final review, from reading; it touches the btrfs-not-found check and many test fakes). State: design running (dc052sb, 2026-11-30: prototype and EL7 measurement first; a 0.52 build only if it removes the split without new parts). From: 0.51's final review (2026-11-30), not asked.
 
 ### Standing rows
 - **Deferred work** is in `docs/limitations.md` (entries of kind "deferred"); each names when it is revisited.
