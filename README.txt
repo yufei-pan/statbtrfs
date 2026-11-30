@@ -67,9 +67,9 @@ Upgrading to 0.49 from 0.46:
     remembered (sudo set to ask every time, a background run that could not ask) it says "… a password is required",
     also for a sudo that signs in with no question, which 0.46 started there (and then could not read: exit 2).
   - With no terminal (cron, ssh, mssh) through that sudo, statbtrfs first runs `btrfs filesystem show` on the first
-    btrfs mount through plain sudo, to decide. Where it fails, every command runs as `sudo -n`, which counts one
-    failed login per run with pam_faillock (sudo 1.9.9 counts each command). Where it works, the commands run as
-    before, and a command sudo refuses (a password for `btrfs scrub start` only) is counted as in 0.46.
+    btrfs mount through plain sudo, to decide. Where it fails (one failed login a run with pam_faillock, where 0.46
+    counted one a command), every command runs as `sudo -n` (sudo 1.9.9 still counts each). Where it works, the
+    commands run as before, and a command sudo refuses (a password for `btrfs scrub start` only) is counted as in 0.46.
   - The notes about what could not be read name what sudo or btrfs said: "Could not fetch complete info for
     <mount>: sudo: a password is required. Skipping...", "Could not read the device stats of <mount>: Sorry, user …
     is not allowed to execute …", "Could not read the scrub status of <mount>: WARNING: failed to open status file …".
