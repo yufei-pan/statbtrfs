@@ -637,6 +637,14 @@ def parse_show_info(info):
     missing = max(marked_missing, (total_devices or 0) - len(device_paths), int(some_missing))
     return uuid, fs_used, device_paths, missing
 
+def _has_filesystem(shown):
+    """Whether a `btrfs filesystem show` reply, as parse_show_info() read it (shown), has the filesystem in it: its uuid,
+    its bytes used and a device. One that has not (btrfs failed, sudo refused it, btrfs-progs 4.9.1 aborted) tells
+    nothing of the filesystem: "Could not fetch complete info" (build_status), and it may be read again
+    (_unclear)."""
+    uuid, fs_used, device_paths, _missing = shown
+    return uuid is not None and fs_used is not None and bool(device_paths)
+
 def format_device_path(device_path, missing):
     if not missing:
         return device_path
@@ -665,10 +673,11 @@ def parse_device_stats(stats):
 # (measured on 6.1).
 _STATS_ENODEV_RX = re.compile(r'^ERROR: device stats ioctl failed on (.*): No such device\s*$')
 _STATS_FAILED_RX = re.compile(r'^ERROR: device stats ioctl failed on .+')
-# glibc's abort line of EL7's btrfs-progs 4.9.1 (`*** Error in `btrfs': corrupted size vs. prev_size: ...`): a line the
-# btrfs process wrote, which sudo never does. It only decides whether a reply is read once more, so a prefix test is enough.
-# With a controlling terminal, EL7's glibc writes it to /dev/tty instead, and such a reply has no line btrfs wrote.
-_STATS_ABORT_RX = re.compile(r"^\*\*\* Error in `btrfs'")
+# glibc's abort line of EL7's btrfs-progs 4.9.1 (`*** Error in `btrfs': corrupted size vs. prev_size: ...`), in a `device
+# stats` or a `filesystem show` reply: a line the btrfs process wrote, which sudo never does. It only decides whether a
+# reply is read once more and which line a note quotes, so a prefix test is enough. With a controlling terminal, EL7's
+# glibc writes it to /dev/tty instead, and such a reply has no line btrfs wrote.
+_ABORT_RX = re.compile(r"^\*\*\* Error in `btrfs'")
 
 def parse_stats_enodev(stats):
     """The devices whose query a `btrfs device stats` reply says failed with ENODEV, in order."""
@@ -890,17 +899,18 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
     return kept, skipped
 
 def poll_filesystems(filesystems):
-    """poll_once(), with each filesystem whose reading says a device is missing, or whose `btrfs device stats` reply is
-    not counters only, polled again once (one batch for all of them), and the second reading kept. While a device is
-    added, removed or replaced, btrfs's own commands answer for a moment as if a device were gone: `filesystem show`
-    marks one MISSING, `device stats` answers "No such device" (btrfs-progs 6 then stops), btrfs-progs 4.9.1 aborts.
-    Each moment is inside one run of the command, so the next run is past it: asked again at once, 624 of 624 "No such
-    device" replies were whole on kernel 6.1, and the aborts of btrfs-progs 4.9.1 on EL7 under back-to-back device adds
+    """poll_once(), with each filesystem whose reading says a device is missing, whose `btrfs filesystem show` reply
+    has no filesystem in it, or whose `btrfs device stats` reply is not counters only, polled again once (one batch for
+    all of them), and the second reading kept. While a device is added, removed or replaced, btrfs's own commands
+    answer for a moment as if a device were gone: `filesystem show` marks one MISSING, `device stats` answers "No such
+    device" (btrfs-progs 6 then stops), btrfs-progs 4.9.1 aborts (in `device stats` and in `filesystem show`, under
+    back-to-back device adds on EL7). Each moment is inside one run of the command, so the next run is past it: asked
+    again at once, 624 of 624 "No such device" replies were whole on kernel 6.1, and the aborts of btrfs-progs 4.9.1
     are inside one run too (most were whole when asked again). EL7's count (kernel_devices(), not flagged) has a
     device before its list does: there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays reads
     the same twice; a healthy filesystem is read once."""
     polled = poll_once(filesystems)
-    again = [i for i, entry in enumerate(polled) if _devices_unclear(entry)]
+    again = [i for i, entry in enumerate(polled) if _unclear(entry)]
     if again:
         if any(_kernel_counts_more(polled[i]) for i in again):
             time.sleep(KERNEL_SETTLE_SECONDS)
@@ -913,18 +923,22 @@ def poll_filesystems(filesystems):
 # 218 ms with three statbtrfs loops beside it on 2 CPUs. 0.5 s is over twice the longest.
 KERNEL_SETTLE_SECONDS = 0.5
 
-def _devices_unclear(entry):
-    """Whether a poll_once() entry says a device is missing (`filesystem show` or the kernel), or its `device stats`
-    reply is not counters only, and may be read again. Behind the per-command sudo fallback that needs a reply btrfs
-    wrote (a counter, its own line for a failed query, or EL7's glibc abort line): a reply with none can be sudo's
-    refusal, and each refusal can count as a failed login, so it is never asked again, whatever show or the kernel
-    says. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only)."""
+def _unclear(entry):
+    """Whether a poll_once() entry may be read again: it says a device is missing (`filesystem show` or the kernel), its
+    `filesystem show` reply has no filesystem in it, or its `device stats` reply is not counters only. Behind the
+    per-command sudo fallback that needs replies btrfs wrote, as a reply with no line of btrfs's can be sudo's refusal,
+    and each refusal can count as a failed login: a device stats reply with a counter, its own line for a failed query
+    or EL7's glibc abort line (with none, nothing is asked again, whatever show or the kernel says), and for a show
+    reply with no filesystem, that abort line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave
+    glibc's lines only, and on a terminal nothing)."""
     _fs, show, stats, _scrub, _forced, kernel = entry
+    shown = parse_show_info(show)
     lines = [line for line in stats if line.strip()]
     answered = not USE_SUDO or any(_STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line)
-                                   or _STATS_ABORT_RX.match(line) for line in lines)
+                                   or _ABORT_RX.match(line) for line in lines)
+    unread = not _has_filesystem(shown) and (not USE_SUDO or any(_ABORT_RX.match(line) for line in show))
     counters_only = bool(lines) and all(_STATS_COUNTER_RX.match(line) for line in lines)
-    return bool(answered and (parse_show_info(show)[3] or (kernel is not None and kernel[0]) or not counters_only))
+    return bool(answered and (unread or shown[3] or (kernel is not None and kernel[0]) or not counters_only))
 
 def _kernel_counts_more(entry):
     """Whether EL7's count (num_devices less its list; not where the kernel has devinfo/) has more devices missing than show."""
@@ -963,7 +977,7 @@ def _because(reply):
     """': <the reply's reason>' for a note about a reply that could not be read, or '' for an empty reply. The reason
     is the reply's last line, but where EL7's btrfs-progs 4.9.1 aborted, glibc's abort line ("*** Error in `btrfs': ...",
     the first of them), as the last line is then a row of glibc's memory map."""
-    said = next((line.strip() for line in reply if _STATS_ABORT_RX.match(line)), None) or _last_line(reply)
+    said = next((line.strip() for line in reply if _ABORT_RX.match(line)), None) or _last_line(reply)
     return f": {said.rstrip('.')}" if said else ""
 
 def build_status(polled):
@@ -983,7 +997,8 @@ def build_status(polled):
     unchecked = False  # mountinfo could not be read: no forced read-only state was checked
     untold = []     # filesystems that look forced read-only, which the check could not confirm
     for fs, filesystem_show, device_stats, scrub_output, forced, kernel in polled:
-        uuid, fs_used, device_paths, missing = parse_show_info(filesystem_show)
+        shown = parse_show_info(filesystem_show)
+        _uuid, fs_used, device_paths, missing = shown
         mounts = ', '.join(fs['mounts'])
         first = fs['mounts'][0]
         # Whether it was forced read-only does not depend on `btrfs filesystem show`: apply it to every filesystem.
@@ -998,7 +1013,7 @@ def build_status(polled):
         elif forced == UNTOLD:
             untold.append(mounts)
             failures.append(first)
-        if uuid is None or fs_used is None or not device_paths:
+        if not _has_filesystem(shown):
             notes.append(f"{RED}Could not fetch complete info for {mounts}{_because(filesystem_show)}. "
                          f"Skipping...{RESET}")
             failures.append(first)
