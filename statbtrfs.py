@@ -675,10 +675,12 @@ def _has_filesystem(show):
 def _show_answered(show):
     """Whether a `btrfs filesystem show` reply is btrfs's, so that asking for it again can't be refused: run as root, any
     reply; behind the per-command sudo fallback, one with the filesystem in it or EL7's glibc abort line (lines btrfs
-    wrote, which sudo never does). Any other reply there (sudo's refusal, btrfs's own "ERROR:" line, an empty one, as on
-    EL7 at a terminal glibc writes its abort to the terminal) can be sudo's refusal, and each refusal can count as a
-    failed login: such a reply is never asked again, and nothing beside it is (_unclear). One with no filesystem in it
-    that is btrfs's is read again once, at discovery (discover_filesystems) and in each read (poll_filesystems)."""
+    wrote, which sudo never does). Any other reply there is never asked again, and nothing beside it is (_unclear):
+    sudo's refusal, and an empty one (on EL7 at a terminal glibc writes its abort to the terminal), which can't be told
+    from it, as each refusal can count as a failed login; and btrfs's own "ERROR:" line, which is btrfs's but not a
+    shape this rule matches: it recognizes the two above, not btrfs's error texts, which statbtrfs does not control.
+    One with no filesystem in it that is btrfs's is read again once, at discovery (discover_filesystems) and in each
+    read (poll_filesystems)."""
     return not USE_SUDO or _has_filesystem(show) or any(_ABORT_RX.match(line) for line in show)
 
 def format_device_path(device_path, missing):
@@ -970,8 +972,8 @@ def _unclear(entry):
     refusal can count as a failed login, as a second read runs every command again: with such a reply nothing is asked
     again, whatever the other reply or the kernel says. A show reply is btrfs's with the filesystem in it or EL7's glibc
     abort line (_show_answered), a device stats reply with a counter, its own line for a failed query or that abort
-    line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only, or nothing where
-    glibc wrote them to a terminal)."""
+    line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only: acquire_root has
+    glibc write them to stderr, into the reply, not to a terminal)."""
     _fs, show, stats, _scrub, _forced, kernel = entry
     lines = [line for line in stats if line.strip()]
     answered = _show_answered(show) and (not USE_SUDO or any(
@@ -1030,7 +1032,8 @@ def build_status(polled):
     whichever says more. The device stats are read by their own lines: a device stats query that failed with ENODEV
     (btrfs answered "No such device") has no counters to show, a note, not a failed read; one that failed otherwise is
     a failed read. When every query answers "No such device", no counter was read at all: a failed read, exit 2 (a
-    row of N/A and the reply's own last line as the reason), as in 0.46."""
+    row of N/A and the reply's own last line as the reason), as in 0.46; where `filesystem show` also marks every
+    device missing, the missing count is a problem and the exit code is 1 (exit_code), with its row."""
     rows, running, notes = [], [], []
     scrubs = {}
     problems, failures = [], []
