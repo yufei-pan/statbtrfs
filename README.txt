@@ -51,7 +51,7 @@ Upgrading to 0.50 from 0.49:
     added back to back: 0.49 then said "Could not fetch complete info for <mount>: *** Error in `btrfs': …" and
     exited 2 on a healthy filesystem. Behind the per-command sudo fallback, only a reply that holds that glibc line
     (a line btrfs wrote) is read again, beside a device stats reply btrfs wrote; one with no line of btrfs's (sudo's
-    refusal) is not asked again. A reply that stays costs each read one more round of commands.
+    refusal) does not start a read again. A reply that stays costs each read one more round of commands.
   - The embedded multiCMD is now 1.75. It runs whenever the installed multiCMD is older than 1.75, missing, or
     fails to import. Reports and exit codes do not change.
 
