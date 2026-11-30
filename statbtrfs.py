@@ -577,10 +577,17 @@ def read_kernel_devices(fs):
 def discover_filesystems(mounts):
     """Group mountpoints into filesystems by UUID: [{'uuid': str | None, 'mounts': [...]}].
 
-    Subvolume mounts of one filesystem share its UUID, and status and scrub are per filesystem.
-    A mount whose UUID can't be read stays on its own (uuid None)."""
+    Subvolume mounts of one filesystem share its UUID, and status and scrub are per filesystem. A `btrfs filesystem
+    show` reply with no filesystem in it is read again once, by the rule each read uses (_show_answered), in one batch
+    for all of them, and the second reply kept: on EL7, btrfs-progs 4.9.1 aborts in some while devices are added and
+    removed with no pause between, and the mount would make a filesystem of its own, a second row and a second scrub of
+    it. A mount whose UUID can't be read stays on its own (uuid None)."""
     mounts = list(mounts)
-    shows = execute_commands([["btrfs", "filesystem", "show", mount] for mount in mounts])
+    shows = list(execute_commands([["btrfs", "filesystem", "show", mount] for mount in mounts]))
+    again = [i for i, show in enumerate(shows) if _show_answered(show) and not _has_filesystem(show)]
+    if again:
+        for i, show in zip(again, execute_commands([["btrfs", "filesystem", "show", mounts[i]] for i in again])):
+            shows[i] = show
     filesystems = []
     by_uuid = {}
     for mount, show in zip(mounts, shows):
@@ -664,7 +671,7 @@ def _show_answered(show):
     wrote, which sudo never does). Any other reply there (sudo's refusal, btrfs's own "ERROR:" line, an empty one, as on
     EL7 at a terminal glibc writes its abort to the terminal) can be sudo's refusal, and each refusal can count as a
     failed login: such a reply is never asked again, and nothing beside it is (_unclear). One with no filesystem in it
-    that is btrfs's is read again once, in each read (poll_filesystems)."""
+    that is btrfs's is read again once, at discovery (discover_filesystems) and in each read (poll_filesystems)."""
     return not USE_SUDO or _has_filesystem(show) or any(_ABORT_RX.match(line) for line in show)
 
 def format_device_path(device_path, missing):
