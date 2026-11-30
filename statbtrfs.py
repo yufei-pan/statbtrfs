@@ -653,10 +653,19 @@ def _has_filesystem(show):
     every device missing has no device path). One that has not (btrfs failed, sudo refused it, btrfs-progs 4.9.1
     aborted, or a reply cut short before its rows, which "Total devices" less the rows would count as missing) tells
     nothing of the filesystem: "Could not fetch complete info" (build_status), and it may be read again
-    (_unclear)."""
+    (_show_answered)."""
     uuid, fs_used, _paths, _missing = parse_show_info(show)
     return uuid is not None and fs_used is not None and any(
         _SHOW_DEVID_RX.match(line) or _SHOW_SOME_MISSING in line for line in show)
+
+def _show_answered(show):
+    """Whether a `btrfs filesystem show` reply is btrfs's, so that asking for it again can't be refused: run as root, any
+    reply; behind the per-command sudo fallback, one with the filesystem in it or EL7's glibc abort line (lines btrfs
+    wrote, which sudo never does). Any other reply there (sudo's refusal, btrfs's own "ERROR:" line, an empty one, as on
+    EL7 at a terminal glibc writes its abort to the terminal) can be sudo's refusal, and each refusal can count as a
+    failed login: such a reply is never asked again, and nothing beside it is (_unclear). One with no filesystem in it
+    that is btrfs's is read again once, in each read (poll_filesystems)."""
+    return not USE_SUDO or _has_filesystem(show) or any(_ABORT_RX.match(line) for line in show)
 
 def format_device_path(device_path, missing):
     """The Path cell: the devices shown, then how many are missing (alone where none is shown)."""
@@ -915,9 +924,9 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
 def poll_filesystems(filesystems):
     """poll_once(), with each filesystem whose reading says a device is missing, whose `btrfs filesystem show` reply
     has no filesystem in it, or whose `btrfs device stats` reply is not counters only, polled again once (one batch for
-    all of them), and the second reading kept. Behind the per-command sudo fallback a second read needs a device stats
-    reply btrfs wrote, and a show reply with no filesystem in it counts only if it holds glibc's abort line (see
-    _unclear). While a device is added, removed or replaced, btrfs's own commands answer for a moment as if a device
+    all of them), and the second reading kept. Behind the per-command sudo fallback a second read needs both replies to
+    be btrfs's: a show reply with the filesystem in it or glibc's abort line, and a device stats reply with a line btrfs
+    wrote (see _unclear). While a device is added, removed or replaced, btrfs's own commands answer for a moment as if a device
     were gone: `filesystem show` marks one MISSING, `device stats` answers "No such device" (btrfs-progs 6 then stops),
     btrfs-progs 4.9.1 aborts (in `device stats` and in `filesystem show`, under back-to-back device adds on EL7). Each
     moment is inside one run of the command, so the next run is mostly past it: asked again at once, 624 of 624 "No
@@ -941,19 +950,19 @@ KERNEL_SETTLE_SECONDS = 0.5
 
 def _unclear(entry):
     """Whether a poll_once() entry may be read again: it says a device is missing (`filesystem show` or the kernel), its
-    `filesystem show` reply has no filesystem in it, or its `device stats` reply is not counters only. Behind the
-    per-command sudo fallback that needs replies btrfs wrote, as a reply with no line of btrfs's can be sudo's refusal,
-    and each refusal can count as a failed login: a device stats reply with a counter, its own line for a failed query
-    or EL7's glibc abort line (with none, nothing is asked again, whatever show or the kernel says), and for a show
-    reply with no filesystem, that abort line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave
-    glibc's lines only, and on a terminal nothing)."""
+    `filesystem show` reply has no filesystem in it, or its `device stats` reply is not counters only; and both replies
+    are btrfs's. Behind the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal, and each
+    refusal can count as a failed login, as a second read runs every command again: with such a reply nothing is asked
+    again, whatever the other reply or the kernel says. A show reply is btrfs's with the filesystem in it or EL7's glibc
+    abort line (_show_answered), a device stats reply with a counter, its own line for a failed query or that abort
+    line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only, and on a terminal
+    nothing)."""
     _fs, show, stats, _scrub, _forced, kernel = entry
     lines = [line for line in stats if line.strip()]
-    answered = not USE_SUDO or any(_STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line)
-                                   or _ABORT_RX.match(line) for line in lines)
-    unread = not _has_filesystem(show) and (not USE_SUDO or any(_ABORT_RX.match(line) for line in show))
+    answered = _show_answered(show) and (not USE_SUDO or any(
+        _STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line) or _ABORT_RX.match(line) for line in lines))
     counters_only = bool(lines) and all(_STATS_COUNTER_RX.match(line) for line in lines)
-    return bool(answered and (unread or parse_show_info(show)[3] or (kernel is not None and kernel[0])
+    return bool(answered and (not _has_filesystem(show) or parse_show_info(show)[3] or (kernel is not None and kernel[0])
                               or not counters_only))
 
 def _kernel_counts_more(entry):
