@@ -608,6 +608,9 @@ def select_filesystems(filesystems, patterns):
 _SHOW_UUID_RX = re.compile(r'\buuid:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$')
 _SHOW_TOTAL_RX = re.compile(r'^\s*Total devices\s+(\d+)\s+FS bytes used\s+(\S+)')
 _SHOW_DEVID_RX = re.compile(r'^\s*devid\s+\d+\s+size\s+\S+\s+used\s+\S+\s+path\s+(.+?)\s*$')
+# btrfs-progs 4.9.1 leaves a device whose path does not open out of the rows and ends with this line; 6.x lists it as a
+# row marked MISSING.
+_SHOW_SOME_MISSING = "*** Some devices missing"
 
 def parse_show_uuid(info):
     for line in info:
@@ -639,23 +642,27 @@ def parse_show_info(info):
                 marked_missing += 1
             else:
                 device_paths.append(path)
-        elif "*** Some devices missing" in line:
+        elif _SHOW_SOME_MISSING in line:
             some_missing = True
     missing = max(marked_missing, (total_devices or 0) - len(device_paths), int(some_missing))
     return uuid, fs_used, device_paths, missing
 
-def _has_filesystem(shown):
-    """Whether a `btrfs filesystem show` reply, as parse_show_info() read it (shown), has the filesystem in it: its uuid,
-    its bytes used and a device. One that has not (btrfs failed, sudo refused it, btrfs-progs 4.9.1 aborted) tells
+def _has_filesystem(show):
+    """Whether a `btrfs filesystem show` reply has the filesystem in it: its uuid, its bytes used and a device, shown or
+    marked missing (a row marked MISSING, or btrfs-progs 4.9.1's "*** Some devices missing" line, as a filesystem with
+    every device missing has no device path). One that has not (btrfs failed, sudo refused it, btrfs-progs 4.9.1
+    aborted, or a reply cut short before its rows, which "Total devices" less the rows would count as missing) tells
     nothing of the filesystem: "Could not fetch complete info" (build_status), and it may be read again
     (_unclear)."""
-    uuid, fs_used, device_paths, _missing = shown
-    return uuid is not None and fs_used is not None and bool(device_paths)
+    uuid, fs_used, _paths, _missing = parse_show_info(show)
+    return uuid is not None and fs_used is not None and any(
+        _SHOW_DEVID_RX.match(line) or _SHOW_SOME_MISSING in line for line in show)
 
 def format_device_path(device_path, missing):
+    """The Path cell: the devices shown, then how many are missing (alone where none is shown)."""
     if not missing:
         return device_path
-    return f"{device_path}, {RED}{missing} missing{RESET}"
+    return f"{device_path + ', ' if device_path else ''}{RED}{missing} missing{RESET}"
 
 # `btrfs device stats` prints `[<device>].<counter> <count>` for each counter of each device of the filesystem, a
 # missing one by its last known path or as devid:<n> (btrfs-progs 4.9.1 and 6.2). A path may hold spaces (measured on
@@ -941,13 +948,13 @@ def _unclear(entry):
     reply with no filesystem, that abort line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave
     glibc's lines only, and on a terminal nothing)."""
     _fs, show, stats, _scrub, _forced, kernel = entry
-    shown = parse_show_info(show)
     lines = [line for line in stats if line.strip()]
     answered = not USE_SUDO or any(_STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line)
                                    or _ABORT_RX.match(line) for line in lines)
-    unread = not _has_filesystem(shown) and (not USE_SUDO or any(_ABORT_RX.match(line) for line in show))
+    unread = not _has_filesystem(show) and (not USE_SUDO or any(_ABORT_RX.match(line) for line in show))
     counters_only = bool(lines) and all(_STATS_COUNTER_RX.match(line) for line in lines)
-    return bool(answered and (unread or shown[3] or (kernel is not None and kernel[0]) or not counters_only))
+    return bool(answered and (unread or parse_show_info(show)[3] or (kernel is not None and kernel[0])
+                              or not counters_only))
 
 def _kernel_counts_more(entry):
     """Whether EL7's count (num_devices less its list; not where the kernel has devinfo/) has more devices missing than show."""
@@ -1006,8 +1013,7 @@ def build_status(polled):
     unchecked = False  # mountinfo could not be read: no forced read-only state was checked
     untold = []     # filesystems that look forced read-only, which the check could not confirm
     for fs, filesystem_show, device_stats, scrub_output, forced, kernel in polled:
-        shown = parse_show_info(filesystem_show)
-        _uuid, fs_used, device_paths, missing = shown
+        _uuid, fs_used, device_paths, missing = parse_show_info(filesystem_show)
         mounts = ', '.join(fs['mounts'])
         first = fs['mounts'][0]
         # Whether it was forced read-only does not depend on `btrfs filesystem show`: apply it to every filesystem.
@@ -1022,7 +1028,7 @@ def build_status(polled):
         elif forced == UNTOLD:
             untold.append(mounts)
             failures.append(first)
-        if not _has_filesystem(shown):
+        if not _has_filesystem(filesystem_show):
             notes.append(f"{RED}Could not fetch complete info for {mounts}{_because(filesystem_show)}. "
                          f"Skipping...{RESET}")
             failures.append(first)
