@@ -32,6 +32,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the first command, also for a user whose sudo may run everything. Runs with no terminal (cron, ssh, mssh) are
   not affected. Measured on sudo 1.9.16 and 1.8.23. sudo 1.9.9 (Ubuntu 22.04) runs PAM for `sudo -n`, so such a
   sudo passes there, and each refusal of a password sudo there counts as a failed login where pam_faillock is on.
+  Since 0.47 the scrub start on a terminal runs as `sudo -n` too (in the terminal's session, so that a password
+  sudo can start it), so such a sudo refuses it as well: "Could not start scrub on <mount>: sudo: a password is
+  required", exit 2 (0.46 started that scrub and then could not read its status, exit 2 too). Also, from reading,
+  not measured: with no terminal and such a sudo (or an askpass helper), where the first btrfs mount by name cannot
+  be shown (another filesystem mounted over it, or a sudo rule that lists mount paths and leaves that one out), the
+  deciding plain sudo fails and every command runs as `sudo -n` and is refused, exit 2, where 0.46 failed only that
+  mount.
 - Why: telling "would ask" from "would not" takes running sudo without `-n`: on a terminal that is 0.45's hang (a
   stopped sudo, and a password typed into it shown in clear), and with no terminal a failed login that
   pam_faillock counts. The re-review after 0.46's second fix round looked for a design that removes this (a probe
@@ -40,7 +47,40 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   EL8's 1.9.5 lack it), which makes `sudo -n` sign in with no question, but then pam_faillock counts each refusal
   of a password sudo as a failed login, so it is no workaround where faillock is set.
 - Revisit when: someone hits it.
-- Approved: 2026-11-26, the user's pick "Known limitation, release (Recommended)".
+- Approved: 2026-11-26, the user's pick "Known limitation, release (Recommended)". Widened to the scrub start and
+  the no-terminal probe on 2026-11-30, chief's decision (C321), not the user's words: "widen the approved entry to
+  the scrub start".
+
+### With no terminal, a password sudo counts one failed login a run
+- Kind: known limitation
+- What the operator sees: run with no terminal (cron, ssh without -t, mssh) as a user whose sudo wants a password
+  for btrfs, each run leaves one pam_faillock record: the one plain `sudo btrfs filesystem show <first btrfs
+  mount>` that decides whether the run's commands get `-n` (0.46 left one a command: 4, 3, 3 and 3 a run on sudo
+  1.8.23, 1.9.5, 1.9.9 and 1.9.16; since 0.47 1, 1, 3 and 1). On sudo 1.9.9, which runs PAM for `sudo -n`, each
+  command is still counted. Where the status commands need no password and only `btrfs scrub start` and `scrub
+  cancel` ask one, each scrub start with no terminal counts one, as in 0.46. pam_faillock's defaults lock an
+  account after three counted failures within 15 minutes, so a cron run every 5 minutes can lock it, an hourly one
+  not. A NOPASSWD rule, a no-question sign-in and an askpass helper leave none.
+- Workaround: NOPASSWD for btrfs, or run statbtrfs as root.
+- Why: telling "would ask" from "would not" with no terminal takes one sudo that may ask (and fails, counted);
+  asking `sudo -l` first and then always running `sudo -n` measured worse.
+- Revisit when: someone hits it.
+- Approved: chief's decision, 2026-11-30 (C322), not the user's words: a known limitation.
+
+### Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote is not read again
+- Kind: known limitation
+- What the operator sees: run as a user (not root) through the per-command sudo fallback, a `btrfs device stats`
+  reply with no line btrfs wrote (no counter, no failed query's own line, no glibc abort line of EL7's btrfs-progs
+  4.9.1) is a failed read at once and is never read again, whatever `filesystem show` or the kernel says: "Could
+  not read the device stats of <mount>: <its last line>", exit 2, as in 0.46. On EL7 at a terminal, glibc writes
+  btrfs-progs 4.9.1's abort line to the terminal, not into the reply, so a device stats abort there with no
+  counter before it is this case too (from glibc 2.17's source, not run). Run as root, every reply that is not
+  counters only is read again.
+- Why: such a reply can be sudo's refusal, and asking again can count another failed login with pam_faillock;
+  statbtrfs gets no exit code from the commands it runs through the fallback, and telling sudo's words from a
+  crash's would mean matching text it does not control.
+- Revisit when: the command runner carries an exit code, or someone hits it.
+- Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation.
 
 ### A forced read-only filesystem behind mounts statbtrfs can't open
 - Kind: known limitation

@@ -36,10 +36,14 @@ read-only, no root); 130 interrupted; 141 the reader of stdout went away (| head
 Known limitations (see docs/limitations.md):
   - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs missing from sudo's PATH shows as
     "Could not fetch complete info for <mount>: sudo: a password is required" rather than "btrfs not found".
-  - On a terminal, the status and cancel commands run through `sudo -n`, so a sudo that signs in with no question
-    (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch complete info".
+  - On a terminal, the status and cancel commands and the scrub start run through `sudo -n`, so a sudo that signs
+    in with no question (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch
+    complete info", "Could not start scrub".
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
+  - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
+    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
+    running statbtrfs as root, avoids it.
 
 Upgrading to 0.49 from 0.46:
   - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (on
