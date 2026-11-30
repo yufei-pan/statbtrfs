@@ -1,16 +1,19 @@
 """The second read (0.49): poll_filesystems() polls again, once, every filesystem whose reading says a device is
-missing or whose device stats reply btrfs answered with anything but counters, in one batch for all of them, and the
-second reading counts. Every mode reads through it: the table, -d (at the start and at the end of -s and -w), and each
-poll of -s and -w, the last one among them. It waits KERNEL_SETTLE_SECONDS first only where EL7's count (num_devices
-less the kernel's list) says more is missing than `btrfs filesystem show` does.
+missing, whose `btrfs filesystem show` reply has no filesystem in it (0.50; behind the per-command sudo fallback only
+one that holds glibc's abort line), or whose device stats reply btrfs answered with anything but counters, in one batch
+for all of them, and the second reading counts. Every mode reads through it:
+the table, -d (at the start and at the end of -s and -w), and each poll of -s and -w, the last one among them. It waits
+KERNEL_SETTLE_SECONDS first only where EL7's count (num_devices less the kernel's list) says more is missing than
+`btrfs filesystem show` does.
 
 Real, from runs on 2026-11-29 (kernel 6.1 with btrfs-progs 6.2; EL7, kernel 3.10.0-1160.119.1 with btrfs-progs 4.9.1),
 each a moment while a device was added, removed or replaced on a healthy filesystem: show's MISSING as a device is
 removed and the device stats that came with it (6.1), the device stats stopped at a replace's target (6.1), the empty-name
-"No such device" line beside counters (6.1, as a device was added or removed), btrfs-progs 4.9.1 aborting (EL7, the glibc
-lines cut after the backtrace). Made up from them: EL7's count above its list (the kernel's answer as measured at a
-replace start: 3 counted, 2 listed), the replies of the second read (the healthy filesystem's), and the filesystem's
-label."""
+"No such device" line beside counters (6.1, as a device was added or removed), btrfs-progs 4.9.1 aborting in `device
+stats` (EL7, the glibc lines cut after the backtrace) and in `filesystem show` (EL7, some rows of glibc's memory map left
+out). Made up from them: EL7's count above its list (the kernel's answer as measured at a replace start: 3 counted, 2
+listed), the replies of the second read (the healthy filesystem's), the filesystem's label, and the backtrace and memory
+map of STATS_ABORT_REAL (the show abort's, under a device stats abort line as logged)."""
 import types
 
 import pytest
@@ -64,6 +67,44 @@ STATS_ABORTED = _counters("/dev/loop0", "/dev/loop1", "/dev/loop2") + [
 # EL7, a replace's start or a device add: the kernel counts the new device before it lists it.
 EL7_COUNT_MOMENT = (1, ["loop0", "loop1"], False)
 
+# EL7, btrfs-progs 4.9.1 under back-to-back device adds (stdout then stderr; some rows of the memory map left out):
+# glibc's abort line, its backtrace and its memory map, so the last line is a row of the map. A `device stats` abort
+# and a `filesystem show` abort, each with its abort line as logged; both carry the backtrace and map logged for the
+# show abort. The show abort has no filesystem in it: in 0.49 "Could not fetch complete info", exit 2, as root too.
+_MEMORY_MAP_TAIL = """\
+7faad9cee000-7faad9d0e000 r-xp 00000000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9d0e000-7faad9f0d000 ---p 00020000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9f0d000-7faad9f0e000 r--p 0001f000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9f0e000-7faad9f0f000 rw-p 00020000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
+7faad9f0f000-7faad9f24000 r-xp 00000000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
+7faad9f24000-7faada123000 ---p 00015000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
+7faada123000-7faada124000 r--p 00014000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
+7faada124000-7faada125000 rw-p 00015000 08:01 12583994                   /usr/lib64/libz.so.1.2.7"""
+_MEMORY_MAP_HEAD = """\
+======= Memory map: ========
+00400000-004a5000 r-xp 00000000 08:01 13198133                           /usr/sbin/btrfs
+006a4000-006a8000 r--p 000a4000 08:01 13198133                           /usr/sbin/btrfs
+006a8000-006aa000 rw-p 000a8000 08:01 13198133                           /usr/sbin/btrfs
+006aa000-006af000 rw-p 00000000 00:00 0
+01a96000-01ab7000 rw-p 00000000 00:00 0                                  [heap]
+7faad94ee000-7faad9503000 r-xp 00000000 08:01 12582995                   /usr/lib64/libgcc_s-4.8.5-20150702.so.1
+7faad9704000-7faad98c8000 r-xp 00000000 08:01 12583918                   /usr/lib64/libc-2.17.so
+7faad9ad2000-7faad9ae9000 r-xp 00000000 08:01 12583948                   /usr/lib64/libpthread-2.17.so"""
+_BACKTRACE = """\
+======= Backtrace: =========
+/lib64/libc.so.6(+0x7f474)[0x7faad9783474]
+/lib64/libc.so.6(+0x8156b)[0x7faad978556b]
+/lib64/libc.so.6(closedir+0xd)[0x7faad97c4f7d]
+btrfs(get_fs_info+0x268)[0x4671c8]
+btrfs[0x415913]
+btrfs(main+0x82)[0x411ba2]
+/lib64/libc.so.6(__libc_start_main+0xf5)[0x7faad9726555]
+btrfs[0x411ca8]"""
+STATS_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000760080 ***\n"
+                    f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
+SHOW_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000001a9f290 ***\n"
+                   f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
+
 MOMENTS = {  # (show, stats, kernel) of the moment, and whether the second read waits first
     "el7-count-above-its-list": ((HEALTHY_SHOW, HEALTHY_STATS, EL7_COUNT_MOMENT), True),
     "6.1-show-missing-at-a-remove": ((SHOW_REMOVE_MOMENT, HEALTHY_STATS, FLAGS_OPEN), False),
@@ -71,6 +112,7 @@ MOMENTS = {  # (show, stats, kernel) of the moment, and whether the second read 
     "6.1-stats-no-such-device-with-no-name": ((HEALTHY_SHOW, STATS_EMPTY_NAME, FLAGS_OPEN), False),
     "6.1-stats-stopped-at-a-replace-target": ((HEALTHY_SHOW, STATS_STOPPED_AT_THE_TARGET, FLAGS_OPEN), False),
     "el7-btrfs-progs-aborted": ((HEALTHY_SHOW, STATS_ABORTED, OPEN), False),
+    "el7-btrfs-progs-show-aborted": ((SHOW_ABORT_REAL, HEALTHY_STATS, OPEN), False),
 }
 
 # The scrub's time, in SCRUB_FINISHED_OK, is a day before the clock starts: -d 7 skips that filesystem.
@@ -278,45 +320,6 @@ STATS_ABORTED_EARLY = [
     "btrfs(get_fs_info+0x268)[0x4671c8]",
 ]
 
-# EL7, btrfs-progs 4.9.1 under back-to-back device adds (stdout then stderr; some rows of the memory map left out):
-# glibc's abort line, its backtrace and its memory map, so the last line is a row of the map. A `device stats` abort
-# and a `filesystem show` abort, each with its abort line as logged; both carry the backtrace and map logged for the
-# show abort.
-_MEMORY_MAP_TAIL = """\
-7faad9cee000-7faad9d0e000 r-xp 00000000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
-7faad9d0e000-7faad9f0d000 ---p 00020000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
-7faad9f0d000-7faad9f0e000 r--p 0001f000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
-7faad9f0e000-7faad9f0f000 rw-p 00020000 08:01 12630497                   /usr/lib64/liblzo2.so.2.0.0
-7faad9f0f000-7faad9f24000 r-xp 00000000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
-7faad9f24000-7faada123000 ---p 00015000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
-7faada123000-7faada124000 r--p 00014000 08:01 12583994                   /usr/lib64/libz.so.1.2.7
-7faada124000-7faada125000 rw-p 00015000 08:01 12583994                   /usr/lib64/libz.so.1.2.7"""
-_MEMORY_MAP_HEAD = """\
-======= Memory map: ========
-00400000-004a5000 r-xp 00000000 08:01 13198133                           /usr/sbin/btrfs
-006a4000-006a8000 r--p 000a4000 08:01 13198133                           /usr/sbin/btrfs
-006a8000-006aa000 rw-p 000a8000 08:01 13198133                           /usr/sbin/btrfs
-006aa000-006af000 rw-p 00000000 00:00 0
-01a96000-01ab7000 rw-p 00000000 00:00 0                                  [heap]
-7faad94ee000-7faad9503000 r-xp 00000000 08:01 12582995                   /usr/lib64/libgcc_s-4.8.5-20150702.so.1
-7faad9704000-7faad98c8000 r-xp 00000000 08:01 12583918                   /usr/lib64/libc-2.17.so
-7faad9ad2000-7faad9ae9000 r-xp 00000000 08:01 12583948                   /usr/lib64/libpthread-2.17.so"""
-_BACKTRACE = """\
-======= Backtrace: =========
-/lib64/libc.so.6(+0x7f474)[0x7faad9783474]
-/lib64/libc.so.6(+0x8156b)[0x7faad978556b]
-/lib64/libc.so.6(closedir+0xd)[0x7faad97c4f7d]
-btrfs(get_fs_info+0x268)[0x4671c8]
-btrfs[0x415913]
-btrfs(main+0x82)[0x411ba2]
-/lib64/libc.so.6(__libc_start_main+0xf5)[0x7faad9726555]
-btrfs[0x411ca8]"""
-STATS_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000760080 ***\n"
-                    f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
-SHOW_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000001a9f290 ***\n"
-                   f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
-
-
 REFUSED = ["sudo: a password is required"]
 
 
@@ -348,18 +351,54 @@ def test_behind_sudo_an_abort_that_stays_is_counted_after_one_more_read(monkeypa
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2)
 
 
-@pytest.mark.parametrize("moment", ["6.1-stats-stopped-at-a-replace-target", "el7-btrfs-progs-aborted"])
+@pytest.mark.parametrize("moment", ["6.1-stats-stopped-at-a-replace-target", "el7-btrfs-progs-aborted",
+                                    "el7-btrfs-progs-show-aborted"])
 def test_behind_sudo_a_moment_btrfs_answered_is_read_again(monkeypatch, capsys, moment):
+    # A `filesystem show` abort too: glibc's abort line is btrfs's own, as in a device stats reply (EL7 with no
+    # terminal), and the device stats reply beside it is btrfs's.
     _behind_sudo(monkeypatch)
     run = _run(monkeypatch, capsys, {"/mnt/a": [MOMENTS[moment][0], HEALTHY]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
     assert _clean(run), run.out
 
 
+@pytest.mark.parametrize("show", [REFUSED, []], ids=["refused", "empty"])
+def test_behind_sudo_a_show_reply_with_no_filesystem_and_no_line_of_btrfs_is_not_asked_again(monkeypatch, capsys,
+                                                                                               show):
+    # Two replies with no line of btrfs's: sudo's refusal (a rule that allows `device stats` and not `filesystem show`),
+    # where asking again can count another failed login; and a 4.9.1 abort on a terminal, where glibc writes its lines
+    # to the terminal, not into the reply (from glibc 2.17's source, not run), so the reply is empty: not asked again
+    # either, as in 0.49, though sudo let that command run, so asking again would count no failed login there. The
+    # device stats here are counters and the kernel's count is level, so only the show reply could ask. Where the
+    # device stats or the kernel ask (a failed query's own line, the kernel's count above its list: on a degraded mount
+    # at every read), the batch runs all three commands again, a refused show too: the deferred (0.51) entry on a
+    # refused `filesystem show` in docs/limitations.md.
+    _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, OPEN), HEALTHY]})
+    assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_FAILURE, 1, [])
+    assert [line for line in run.out if line.startswith("Could not fetch complete info for /mnt/a")], run.out
+
+
+def test_behind_sudo_a_show_abort_beside_a_device_stats_reply_of_sudos_is_not_asked_again(monkeypatch, capsys):
+    # The device stats reply can be sudo's refusal: nothing is asked again, the show abort neither.
+    _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(SHOW_ABORT_REAL, REFUSED, OPEN), HEALTHY]})
+    assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_FAILURE, 1, [])
+
+
 @pytest.mark.parametrize("stats", [STATS_ABORTED_EARLY, []], ids=["aborted-before-a-counter", "empty"])
 def test_run_as_root_any_reply_that_is_not_counters_only_is_read_again(monkeypatch, capsys, stats):
     # No sudo to refuse it: the reply is btrfs's, and a 4.9.1 abort is a moment.
     run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, OPEN), HEALTHY]})
+    assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_OK, 2, []), run.out
+    assert _clean(run), run.out
+
+
+@pytest.mark.parametrize("show", [SHOW_ABORT_REAL, [], REFUSED], ids=["aborted", "empty", "any-other-line"])
+def test_run_as_root_a_show_reply_with_no_filesystem_is_read_again(monkeypatch, capsys, show):
+    # No sudo to refuse it: the reply is btrfs's. A 4.9.1 abort is a moment (0.49 said "Could not fetch complete
+    # info" and exited 2); on a terminal glibc writes its lines there, and the reply is empty.
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, OPEN), HEALTHY]})
     assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_OK, 2, []), run.out
     assert _clean(run), run.out
 
@@ -379,9 +418,10 @@ def test_a_device_stats_abort_that_stays_names_glibcs_abort_line_not_a_memory_ma
     assert not any("libz" in line for line in run.out)
 
 
-def test_a_filesystem_show_abort_names_glibcs_abort_line_not_a_memory_map_row(monkeypatch, capsys):
+def test_a_filesystem_show_abort_that_stays_names_glibcs_abort_line_not_a_memory_map_row(monkeypatch, capsys):
+    # Counted after one more read, never two.
     run = _run(monkeypatch, capsys, {"/mnt/a": [(SHOW_ABORT_REAL, HEALTHY_STATS, OPEN)]})
-    assert run.code == statbtrfs.EXIT_FAILURE
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2)
     assert ("Could not fetch complete info for /mnt/a: *** Error in `btrfs': corrupted size vs. prev_size: "
             "0x0000000001a9f290 ***. Skipping...") in run.out, run.out
     assert not any("libz" in line for line in run.out)
