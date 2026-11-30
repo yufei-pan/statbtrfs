@@ -2,7 +2,8 @@
 missing, whose `btrfs filesystem show` reply has no filesystem in it (0.50; behind the per-command sudo fallback only
 one that holds glibc's abort line), or whose device stats reply btrfs answered with anything but counters, in one batch
 for all of them, and the second reading counts. Behind the fallback a show reply with neither the filesystem nor that
-line (sudo's refusal) asks for nothing, and nothing beside it does either (0.51). Every mode reads through it: the table, -d (at the start and at the end of -s and -w), and each poll of -s and -w, the last one among them. It waits
+line (sudo's refusal) asks for nothing, and nothing beside it does either (0.51). Every mode reads through it: the
+table, -d (at the start and at the end of -s and -w), and each poll of -s and -w, the last one among them. It waits
 KERNEL_SETTLE_SECONDS first only where EL7's count (num_devices less the kernel's list) says more is missing than
 `btrfs filesystem show` does.
 
@@ -367,8 +368,9 @@ def test_behind_sudo_a_show_reply_with_no_filesystem_and_no_line_of_btrfs_is_not
                                                                                                show):
     # Two replies with no line of btrfs's: sudo's refusal (a rule that allows `device stats` and not `filesystem show`),
     # where asking again can count another failed login; and a 4.9.1 abort on a terminal, where glibc writes its lines
-    # to the terminal, not into the reply (from glibc 2.17's source, not run), so the reply is empty: not asked again
-    # either, as in 0.49, though sudo let that command run, so asking again would count no failed login there. The
+    # to the terminal, not into the reply (measured on EL7 on a pty: an empty reply, the dump on the terminal), so the
+    # reply is empty: not asked again either, as in 0.49, though sudo let that command run, so asking again would count
+    # no failed login there. The
     # device stats here are counters and the kernel's count is level, so only the show reply could ask; where the
     # device stats or the kernel ask, see the next test.
     _behind_sudo(monkeypatch)
@@ -377,9 +379,10 @@ def test_behind_sudo_a_show_reply_with_no_filesystem_and_no_line_of_btrfs_is_not
     assert [line for line in run.out if line.startswith("Could not fetch complete info for /mnt/a")], run.out
 
 
-# Behind the fallback, `filesystem show` replies with no line of btrfs's, where `device stats` is let through (a sudoers
-# rule that lists btrfs's subcommands and leaves show out): sudo's refusals and an empty reply (as above), and btrfs's
-# own error line, which sudo's words can't be told from by rule.
+# Behind the fallback, `filesystem show` replies with neither the filesystem nor glibc's abort line, where `device
+# stats` is let through (a sudoers rule that lists btrfs's subcommands and leaves show out): sudo's refusals, an empty
+# reply (as above), and btrfs's own error line, which is btrfs's but not a shape the rule matches (it does not match
+# btrfs's error texts).
 NOT_BTRFS_SHOWS = {
     "refused": REFUSED,
     "not-allowed": ["Sorry, user op is not allowed to execute '/usr/bin/btrfs filesystem show /mnt/a' as root on host."],
@@ -411,23 +414,22 @@ def test_behind_sudo_a_show_reply_of_sudos_is_not_asked_again_whatever_else_asks
 
 
 @pytest.mark.parametrize("ask", sorted(OTHER_ASKS))
-@pytest.mark.parametrize("show", ["whole", "aborted"])
-def test_behind_sudo_a_show_reply_of_btrfs_lets_the_others_ask(monkeypatch, capsys, show, ask):
-    # The filesystem in it, or glibc's abort line: lines btrfs wrote, so sudo let show run and asking again can't be
-    # refused.
+def test_behind_sudo_a_show_reply_of_btrfs_lets_the_others_ask(monkeypatch, capsys, ask):
+    # The filesystem in it: a line btrfs wrote, so sudo let show run and asking again can't be refused; the other
+    # reading is the only reason to ask. (A show abort that asks by itself is in the moments above.)
     _behind_sudo(monkeypatch)
     stats, kernel = OTHER_ASKS[ask]
-    run = _run(monkeypatch, capsys, {"/mnt/a": [({"whole": HEALTHY_SHOW, "aborted": SHOW_ABORT_REAL}[show], stats,
-                                                 kernel), HEALTHY]})
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, kernel), HEALTHY]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
     assert _clean(run), run.out
 
 
 @pytest.mark.parametrize("ask", sorted(OTHER_ASKS))
-def test_run_as_root_the_same_replies_are_read_again(monkeypatch, capsys, ask):
-    # No sudo to refuse: whatever the show reply, the second read runs (and settles each, as the moments above do).
+def test_run_as_root_the_same_asks_are_read_again(monkeypatch, capsys, ask):
+    # No sudo to refuse: the reading that asks, beside a whole show, starts the second read (and settles each, as the
+    # moments above do). A show reply with no filesystem asks by itself, as root: see the tests below.
     stats, kernel = OTHER_ASKS[ask]
-    run = _run(monkeypatch, capsys, {"/mnt/a": [(NOT_BTRFS_SHOWS["btrfs-error"], stats, kernel), HEALTHY]})
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, kernel), HEALTHY]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
     assert _clean(run), run.out
 
@@ -450,7 +452,7 @@ def test_run_as_root_any_reply_that_is_not_counters_only_is_read_again(monkeypat
 @pytest.mark.parametrize("show", [SHOW_ABORT_REAL, [], REFUSED], ids=["aborted", "empty", "any-other-line"])
 def test_run_as_root_a_show_reply_with_no_filesystem_is_read_again(monkeypatch, capsys, show):
     # No sudo to refuse it: the reply is btrfs's. A 4.9.1 abort is a moment (0.49 said "Could not fetch complete
-    # info" and exited 2); on a terminal glibc writes its lines there, and the reply is empty.
+    # info" and exited 2), and its reply can be empty, where glibc wrote its lines to the terminal.
     run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, OPEN), HEALTHY]})
     assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_OK, 2, []), run.out
     assert _clean(run), run.out
