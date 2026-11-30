@@ -68,25 +68,47 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: chief's decision, 2026-11-30 (C322), not the user's words: a known limitation.
 
-### Behind the per-command sudo fallback, a device stats or `filesystem show` reply with no line btrfs wrote is not read again
+### Behind the per-command sudo fallback, a device stats or `filesystem show` reply with no line it recognizes as btrfs's is not read again
 - Kind: known limitation
 - What the operator sees: run as a user (not root) through the per-command sudo fallback, a `btrfs device stats`
-  reply with no line btrfs wrote (no counter, no failed query's own line, no glibc abort line of EL7's btrfs-progs
-  4.9.1) is a failed read at once and is never read again, whatever `filesystem show` or the kernel says: "Could
-  not read the device stats of <mount>: <its last line>", exit 2 (0.46 exited 2 too, with no reason in the note).
-  On EL7 at a terminal, glibc writes btrfs-progs 4.9.1's abort line to the terminal, not into the reply, so a
-  device stats abort there with no counter before it is this case too (from glibc 2.17's source, not run). Run as
-  root, every reply that is not counters only is read again. Since 0.50 the same holds for a `btrfs filesystem show`
-  reply with no filesystem in it: behind the fallback only one holding glibc's abort line is read again; one with
-  sudo's refusal, btrfs's own "ERROR:" line, or on EL7 at a terminal an abort whose glibc lines went to the
-  terminal, is not: "Could not fetch complete info for <mount>", exit 2, as in 0.49. Run as root, every such show
-  reply is read again.
-- Why: such a reply can be sudo's refusal, and asking again can count another failed login with pam_faillock;
-  statbtrfs gets no exit code from the commands it runs through the fallback, and telling sudo's words from a
-  crash's would mean matching text it does not control.
-- Revisit when: the command runner carries an exit code, or someone hits it.
+  reply with no line it recognizes as btrfs's (no counter, no failed query's own line, no glibc abort line of EL7's
+  btrfs-progs 4.9.1) is a failed read at once and is never read again, whatever `filesystem show` or the kernel
+  says: "Could not read the device stats of <mount>: <its last line>", exit 2 (0.46 exited 2 too, with no reason in
+  the note). On EL7 at a terminal, glibc writes btrfs-progs 4.9.1's abort line to the terminal, not into the reply
+  (sudo drops `LIBC_FATAL_STDERR_`, which statbtrfs sets as root), so a device stats abort there with no counter
+  before it is this case too (measured on EL7 on a terminal: an empty reply, the dump on the terminal). Run as root,
+  every reply that is not counters only is read again. Since 0.51 the same holds for a `btrfs filesystem show` reply
+  with no filesystem in it: behind the fallback only one holding glibc's abort line is read again; any other (sudo's
+  refusal, an empty one, or btrfs's own "ERROR:" line) is not: "Could not fetch complete info for <mount>", exit 2,
+  as in 0.49. Run as root, every such show reply is read again. Two results of this, widened on 2026-11-30:
+  1. A `filesystem show` at discovery (the one that groups the mounts by filesystem) that is not read whole leaves
+     that mount a filesystem of its own for the run: two rows for one filesystem with subvolume mounts, and under
+     `-s` "Scrub already running on <mount>; counting it as running" for the second row (`-s -m 1` can start a
+     second scrub of it once the first ends). Behind the fallback on an EL7 terminal its reply is empty and is not
+     read again; as root, or with no terminal, it happens only when the show aborts again on the read again. On
+     EL7 under back-to-back device adds, runs split (0.50 in brackets): as root 23 of 4,442 (533 of 4,505) with no
+     terminal, 12 of 2,613 (363 of 2,630) on a terminal; behind the fallback 3 of 2,220 (224 of 2,242) with no
+     terminal, 104 of 1,041 (118 of 1,029) on a terminal.
+  2. In one shape 0.51 is worse than 0.50, never seen in 0.50's 1,029 runs behind the fallback on an EL7 terminal
+     (about 20 of its show replies were empty there, none beside a device stats or kernel reading that asked for
+     a second read): a poll whose show aborted to an empty reply while the device stats or the kernel asked for a
+     second read. 0.50 read all three commands again and could recover; 0.51 reads none again: "Could not fetch
+     complete info for <mount>", exit 2.
+- Why: a reply with no line statbtrfs recognizes as btrfs's can be sudo's refusal, and asking again can count
+  another failed login with pam_faillock; statbtrfs gets no exit code from the commands it runs through the
+  fallback, and telling sudo's words from a crash's would mean matching text it does not control. That holds for
+  btrfs's own "ERROR:" line of `filesystem show` too: it is btrfs's, but the rule recognizes there only the
+  filesystem and glibc's abort line, not btrfs's error texts. (2) is that trade: an empty reply can't be told from
+  sudo's refusal, and 0.50 asked a refused show once more where another reading asked for a second read, the failed
+  login 0.51 no longer counts.
+- Revisit when: the command runner carries an exit code, or someone hits it. For (1), also when grouping the mounts
+  by the kernel's own fsid at discovery (`BTRFS_IOC_FS_INFO`, which `kernel_devices()` already reads) is built: with
+  `filesystem show` only for a mount that does not open, a show abort at discovery could then split only a mount
+  that does not open.
 - Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation. Widened to `filesystem
-  show` replies: chief's decision, 2026-11-30 (C328), not the user's words.
+  show` replies: chief's decision, 2026-11-30 (C328), not the user's words. Widened on 2026-11-30 to a show at
+  discovery that is not read whole and to one poll shape worse than 0.50: chief's decision, 2026-11-30 (C340), not
+  the user's words.
 
 ### A forced read-only filesystem behind mounts statbtrfs can't open
 - Kind: known limitation
@@ -99,55 +121,3 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   statbtrfs as root avoids it.
 - Revisit when: an operator hits it on a setup where statbtrfs can't run as root.
 - Approved: 2026-11-08, the user chose "Approve (Recommended)".
-
-### A `btrfs filesystem show` that aborts at discovery makes its mount a filesystem of its own (EL7)
-- Kind: deferred (0.51)
-- What the operator sees: on EL7 (btrfs-progs 4.9.1), while devices are added and removed with no pause between, the
-  `btrfs filesystem show` that groups the mounts by filesystem can abort for one mount (as root, at least 67 of 7,077
-  runs of a loop of nothing but adds and removes in 0.50, at least 75 of 6,965 in 0.49; behind the per-command sudo
-  fallback, at least 1 of 3,482 in 0.50: counted only in the runs the loop logged for another reason). With several
-  mounts of one filesystem (subvolume mounts), that mount is not grouped with the others: the table shows the
-  filesystem on two rows, `-s` says "Scrub already running on <mount>; counting it as running" for the second row (the
-  scrub it started for the first), and `-s -m 1` starts a second scrub of the same filesystem once the first has ended.
-  The poll reads that mount whole, so the readings and the exit code do not change. With one mount nothing shows. 0.49
-  and 0.50 alike; the two rows and the second scrub were run with a stand-in btrfs, not on EL7.
-- Why: discovery reads each mount's `filesystem show` once and never again; the second read (0.49 for a device that
-  is missing, 0.50 for a show reply with no filesystem) is in poll_filesystems only.
-- Plan: read a show reply with no uuid again once, in one batch, by the poll's rule for a show reply: as root any
-  such reply; behind the per-command sudo fallback only one that holds glibc's abort line (sudo already let that
-  command run, so asking again can't be refused, and discovery has no device stats reply to look at).
-- Revisit when: 0.51 is built.
-
-### Behind the per-command sudo fallback, a refused `filesystem show` is asked again when the device stats or the kernel ask for a second read
-- Kind: deferred (0.51)
-- What the operator sees: run as a user (not root) through the per-command sudo fallback, with a sudo that refuses
-  `btrfs filesystem show` and lets `btrfs device stats` run (a sudoers rule that lists the subcommands), a filesystem
-  whose second read the device stats or the kernel ask for (a failed query's own line or glibc's abort line in the
-  device stats reply, or the kernel's count above its list: on a degraded mount at every read) is read again with all
-  three commands, so sudo refuses the show once more: one more refused sudo, which with pam_faillock can count as
-  another failed login. The note and the exit code are those of one read: "Could not fetch complete info for <mount>:
-  sudo: a password is required. Skipping...", exit 2. 0.49 asked again the same way. Found by reading;
-  run on 0.49's and 0.50's code with the replies of a refusing sudo, not with a real sudo.
-- Why: whether a filesystem is read again is decided by its device stats reply and the kernel's count, and a second
-  read runs all three commands; the show reply is looked at only for a missing device (0.49) and for a reply with no
-  filesystem (0.50).
-- Plan: behind the fallback, count the show reply as answered only when it holds a filesystem or glibc's abort line,
-  and read a filesystem again only then: a show reply that is neither is never asked again, whatever the device stats
-  or the kernel say, as the known limitation on a device stats reply with no line btrfs wrote says of that reply.
-- Revisit when: 0.51 is built.
-
-### A filesystem with every device missing reads as "Could not fetch complete info"
-- Kind: deferred (0.51)
-- What the operator sees: a mounted filesystem whose `btrfs filesystem show` lists every device as missing (btrfs-progs
-  6.x: each row marked MISSING; 4.9.1 leaves a missing device out and says "*** Some devices missing") has no device
-  path to show, so it reads as a reply with no filesystem: no row, the note "Could not fetch complete info for <mount>:
-  <the show's last line>. Skipping..." and exit 2, where a row saying "N missing" and exit 1 would say what is wrong. It
-  is read once more first (behind the per-command sudo fallback, only when the device stats reply is btrfs's). 0.49 and 0.50
-  alike. Run on the parser and the table with the fixtures of both formats, not on a real filesystem whose devices are
-  all gone.
-- Why: a reply has the filesystem in it only with its uuid, its bytes used and a device path (`_has_filesystem`, the
-  test 0.49's table used), and a MISSING row is not a path.
-- Plan: count a device the show marks MISSING (a MISSING row, or the "Some devices missing" line) as a device there, so
-  the row shows with its missing count and exit 1. Not the difference of "Total devices" and the rows, which a show cut
-  short has too (it stays "Could not fetch complete info").
-- Revisit when: 0.51 is built.

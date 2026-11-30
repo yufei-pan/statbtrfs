@@ -1,8 +1,9 @@
 """The second read (0.49): poll_filesystems() polls again, once, every filesystem whose reading says a device is
 missing, whose `btrfs filesystem show` reply has no filesystem in it (0.50; behind the per-command sudo fallback only
 one that holds glibc's abort line), or whose device stats reply btrfs answered with anything but counters, in one batch
-for all of them, and the second reading counts. Every mode reads through it:
-the table, -d (at the start and at the end of -s and -w), and each poll of -s and -w, the last one among them. It waits
+for all of them, and the second reading counts. Behind the fallback a show reply with neither the filesystem nor that
+line (sudo's refusal) asks for nothing, and nothing beside it does either (0.51). Every mode reads through it: the
+table, -d (at the start and at the end of -s and -w), and each poll of -s and -w, the last one among them. It waits
 KERNEL_SETTLE_SECONDS first only where EL7's count (num_devices less the kernel's list) says more is missing than
 `btrfs filesystem show` does.
 
@@ -367,16 +368,70 @@ def test_behind_sudo_a_show_reply_with_no_filesystem_and_no_line_of_btrfs_is_not
                                                                                                show):
     # Two replies with no line of btrfs's: sudo's refusal (a rule that allows `device stats` and not `filesystem show`),
     # where asking again can count another failed login; and a 4.9.1 abort on a terminal, where glibc writes its lines
-    # to the terminal, not into the reply (from glibc 2.17's source, not run), so the reply is empty: not asked again
-    # either, as in 0.49, though sudo let that command run, so asking again would count no failed login there. The
-    # device stats here are counters and the kernel's count is level, so only the show reply could ask. Where the
-    # device stats or the kernel ask (a failed query's own line, the kernel's count above its list: on a degraded mount
-    # at every read), the batch runs all three commands again, a refused show too: the deferred (0.51) entry on a
-    # refused `filesystem show` in docs/limitations.md.
+    # to the terminal, not into the reply (measured on EL7 on a pty: an empty reply, the dump on the terminal), so the
+    # reply is empty: not asked again either, as in 0.49, though sudo let that command run, so asking again would count
+    # no failed login there.
+    # The device stats here are counters and the kernel's count is level, so only the show reply could ask; where the
+    # device stats or the kernel ask, see the next test.
     _behind_sudo(monkeypatch)
     run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, OPEN), HEALTHY]})
     assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_FAILURE, 1, [])
     assert [line for line in run.out if line.startswith("Could not fetch complete info for /mnt/a")], run.out
+
+
+# Behind the fallback, `filesystem show` replies with neither the filesystem nor glibc's abort line, where `device
+# stats` is let through (a sudoers rule that lists btrfs's subcommands and leaves show out): sudo's refusals, an empty
+# reply (as above), and btrfs's own error line, which is btrfs's but not a shape the rule matches (it does not match
+# btrfs's error texts).
+NOT_BTRFS_SHOWS = {
+    "refused": REFUSED,
+    "not-allowed": ["Sorry, user op is not allowed to execute '/usr/bin/btrfs filesystem show /mnt/a' as root on host."],
+    "empty": [],
+    "btrfs-error": ["ERROR: getting device info for /mnt/a failed: Operation not permitted", ""],
+}
+# What else asks for a second read: the device stats' own lines (a failed query's, glibc's abort line, after counters or
+# before any) and the kernel (EL7's count above its list, which a degraded mount shows at every read; 6.1's flags).
+OTHER_ASKS = {
+    "stats-no-such-device": (STATS_REMOVE_MOMENT, OPEN),
+    "stats-stopped-at-a-replace-target": (STATS_STOPPED_AT_THE_TARGET, OPEN),
+    "stats-aborted": (STATS_ABORTED, OPEN),
+    "stats-aborted-before-a-counter": (STATS_ABORTED_EARLY, OPEN),
+    "el7-kernel-count": (HEALTHY_STATS, EL7_COUNT_MOMENT),
+    "6.1-kernel-flag": (HEALTHY_STATS, (1, ["loop0"], True)),
+}
+
+
+@pytest.mark.parametrize("ask", sorted(OTHER_ASKS))
+@pytest.mark.parametrize("show", sorted(NOT_BTRFS_SHOWS))
+def test_behind_sudo_a_show_reply_of_sudos_is_not_asked_again_whatever_else_asks(monkeypatch, capsys, show, ask):
+    # A second read runs all three commands again: a show reply that can be sudo's refusal would be asked again, one
+    # more refused sudo that pam_faillock can count (0.49 and 0.50 did). The reading is the one read's: no row, exit 2.
+    _behind_sudo(monkeypatch)
+    stats, kernel = OTHER_ASKS[ask]
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(NOT_BTRFS_SHOWS[show], stats, kernel), HEALTHY]})
+    assert (run.code, run.rows, len(run.batches), run.waits) == (statbtrfs.EXIT_FAILURE, [], 1, []), run.out
+    assert [line for line in run.out if line.startswith("Could not fetch complete info for /mnt/a")], run.out
+
+
+@pytest.mark.parametrize("ask", sorted(OTHER_ASKS))
+def test_behind_sudo_a_show_reply_of_btrfs_lets_the_others_ask(monkeypatch, capsys, ask):
+    # The filesystem in it: a line btrfs wrote, so sudo let show run and asking again can't be refused; the other
+    # reading is the only reason to ask. (A show abort that asks by itself is in the moments above.)
+    _behind_sudo(monkeypatch)
+    stats, kernel = OTHER_ASKS[ask]
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, kernel), HEALTHY]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
+    assert _clean(run), run.out
+
+
+@pytest.mark.parametrize("ask", sorted(OTHER_ASKS))
+def test_run_as_root_the_same_asks_are_read_again(monkeypatch, capsys, ask):
+    # No sudo to refuse: the reading that asks, beside a whole show, starts the second read (and settles each, as the
+    # moments above do). A show reply with no filesystem asks by itself, as root: see the tests below.
+    stats, kernel = OTHER_ASKS[ask]
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, kernel), HEALTHY]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
+    assert _clean(run), run.out
 
 
 def test_behind_sudo_a_show_abort_beside_a_device_stats_reply_of_sudos_is_not_asked_again(monkeypatch, capsys):
@@ -397,7 +452,7 @@ def test_run_as_root_any_reply_that_is_not_counters_only_is_read_again(monkeypat
 @pytest.mark.parametrize("show", [SHOW_ABORT_REAL, [], REFUSED], ids=["aborted", "empty", "any-other-line"])
 def test_run_as_root_a_show_reply_with_no_filesystem_is_read_again(monkeypatch, capsys, show):
     # No sudo to refuse it: the reply is btrfs's. A 4.9.1 abort is a moment (0.49 said "Could not fetch complete
-    # info" and exited 2); on a terminal glibc writes its lines there, and the reply is empty.
+    # info" and exited 2); as root the reply is btrfs's, whatever it holds, an empty one too.
     run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, OPEN), HEALTHY]})
     assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_OK, 2, []), run.out
     assert _clean(run), run.out
