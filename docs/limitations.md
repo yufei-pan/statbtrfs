@@ -21,24 +21,24 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 
 ### On a terminal, a sudo that signs in with no question is refused when it remembers nothing
 - Kind: known limitation
-- What the operator sees: statbtrfs run as a user (not root) through the per-command sudo fallback, on a
-  terminal, where sudo authenticates with no question and no NOPASSWD rule (an ssh agent through
-  pam_ssh_agent_auth, Kerberos) and remembers nothing at that moment: the status and cancel commands run as
-  `sudo -n`, which does not try, so they are refused: "Could not fetch complete info for <mount>: sudo: a
-  password is required. Skipping...", exit 2, where 0.45 worked. That happens with sudo set to ask every time (`timestamp_timeout=0`); with -s or -w
-  and -i longer than sudo's timeout (5 minutes by default), from the first poll after the remembered sign-in ran
-  out, and a Ctrl-C cancel then says "Could not cancel the scrub on <mount>: sudo: a password is required."; and
-  in a background job whose input is not the terminal (`nohup statbtrfs -s &`, `statbtrfs </dev/null &`), from
-  the first command, also for a user whose sudo may run everything. Runs with no terminal (cron, ssh, mssh) are
-  not affected. Measured on sudo 1.9.16 and 1.8.23. sudo 1.9.9 (Ubuntu 22.04) runs PAM for `sudo -n`, so such a
-  sudo passes there, and each refusal of a password sudo there counts as a failed login where pam_faillock is on.
-  Since 0.47 the scrub start on a terminal runs as `sudo -n` too (in the terminal's session, so that a password
-  sudo can start it), so such a sudo refuses it as well: "Could not start scrub on <mount>: sudo: a password is
-  required", exit 2 (0.46 started that scrub and then could not read its status, exit 2 too). Also, from reading,
-  not measured: with no terminal and such a sudo (or an askpass helper), where the first btrfs mount by name cannot
-  be shown (another filesystem mounted over it, or a sudo rule that lists mount paths and leaves that one out), the
-  deciding plain sudo fails and every command runs as `sudo -n` and is refused, exit 2, where 0.46 failed only that
-  mount.
+- What the operator sees: statbtrfs run as a user (not root) through the per-command sudo fallback, on a terminal,
+  where sudo authenticates with no question and no NOPASSWD rule (an ssh agent through pam_ssh_agent_auth,
+  Kerberos) and remembers nothing at that moment: the status and cancel commands run as `sudo -n`, which does not
+  try, so they are refused: "Could not fetch complete info for <mount>: sudo: a password is required.
+  Skipping...", exit 2, where 0.45 worked. That happens with sudo set to ask every time (`timestamp_timeout=0`);
+  with -s or -w and -i longer than sudo's timeout (5 minutes by default), from the first poll after the remembered
+  sign-in ran out, and a Ctrl-C cancel then says "Could not cancel the scrub on <mount>: sudo: a password is
+  required."; and in a background job whose input is not the terminal (`nohup statbtrfs -s &`, `statbtrfs
+  </dev/null &`), from the first command, also for a user whose sudo may run everything. Runs with no terminal
+  (cron, ssh, mssh) are not affected. Measured on sudo 1.9.16 and 1.8.23. sudo 1.9.9 (Ubuntu 22.04) runs PAM for
+  `sudo -n`, so such a sudo passes there, and each refusal of a password sudo there counts as a failed login where
+  pam_faillock is on. Since 0.47 the scrub start on a terminal runs as `sudo -n` too (in the terminal's session,
+  so that a password sudo can start it), so such a sudo refuses it as well: "Could not start scrub on <mount>:
+  sudo: a password is required", exit 2 (0.46 started that scrub and then could not read its status, exit 2 too).
+  Also, from reading, not measured, one case with no terminal after all: with such a sudo (or an askpass helper),
+  where the first btrfs mount by name cannot be shown (another filesystem mounted over it, or a sudo rule that
+  lists mount paths and leaves that one out), the deciding plain sudo fails and every command runs as `sudo -n`
+  and is refused, exit 2, where 0.46 failed only that mount.
 - Why: telling "would ask" from "would not" takes running sudo without `-n`: on a terminal that is 0.45's hang (a
   stopped sudo, and a password typed into it shown in clear), and with no terminal a failed login that
   pam_faillock counts. The re-review after 0.46's second fix round looked for a design that removes this (a probe
@@ -58,9 +58,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   mount>` that decides whether the run's commands get `-n` (0.46 left one a command: 4, 3, 3 and 3 a run on sudo
   1.8.23, 1.9.5, 1.9.9 and 1.9.16; since 0.47 1, 1, 3 and 1). On sudo 1.9.9, which runs PAM for `sudo -n`, each
   command is still counted. Where the status commands need no password and only `btrfs scrub start` and `scrub
-  cancel` ask one, each scrub start with no terminal counts one, as in 0.46. pam_faillock's defaults lock an
-  account after three counted failures within 15 minutes, so a cron run every 5 minutes can lock it, an hourly one
-  not. A NOPASSWD rule, a no-question sign-in and an askpass helper leave none.
+  cancel` ask one, each scrub start with no terminal counts one on sudo 1.9.9 and 1.9.16 (none on 1.8.23 and
+  1.9.5), as in 0.46. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
+  cron run every 5 minutes can lock it, and on sudo 1.9.9, or with `-s` on three filesystems, a single run can. A
+  NOPASSWD rule, a no-question sign-in and an askpass helper leave none.
 - Workaround: NOPASSWD for btrfs, or run statbtrfs as root.
 - Why: telling "would ask" from "would not" with no terminal takes one sudo that may ask (and fails, counted);
   asking `sudo -l` first and then always running `sudo -n` measured worse.
