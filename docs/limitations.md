@@ -68,7 +68,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: chief's decision, 2026-11-30 (C322), not the user's words: a known limitation.
 
-### Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote is not read again
+### Behind the per-command sudo fallback, a device stats or `filesystem show` reply with no line btrfs wrote is not read again
 - Kind: known limitation
 - What the operator sees: run as a user (not root) through the per-command sudo fallback, a `btrfs device stats`
   reply with no line btrfs wrote (no counter, no failed query's own line, no glibc abort line of EL7's btrfs-progs
@@ -76,12 +76,17 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   not read the device stats of <mount>: <its last line>", exit 2 (0.46 exited 2 too, with no reason in the note).
   On EL7 at a terminal, glibc writes btrfs-progs 4.9.1's abort line to the terminal, not into the reply, so a
   device stats abort there with no counter before it is this case too (from glibc 2.17's source, not run). Run as
-  root, every reply that is not counters only is read again.
+  root, every reply that is not counters only is read again. Since 0.50 the same holds for a `btrfs filesystem show`
+  reply with no filesystem in it: behind the fallback only one holding glibc's abort line is read again; one with
+  sudo's refusal, btrfs's own "ERROR:" line, or on EL7 at a terminal an abort whose glibc lines went to the
+  terminal, is not: "Could not fetch complete info for <mount>", exit 2, as in 0.49. Run as root, every such show
+  reply is read again.
 - Why: such a reply can be sudo's refusal, and asking again can count another failed login with pam_faillock;
   statbtrfs gets no exit code from the commands it runs through the fallback, and telling sudo's words from a
   crash's would mean matching text it does not control.
 - Revisit when: the command runner carries an exit code, or someone hits it.
-- Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation.
+- Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation. Widened to `filesystem
+  show` replies: chief's decision, 2026-11-30 (C328), not the user's words.
 
 ### A forced read-only filesystem behind mounts statbtrfs can't open
 - Kind: known limitation
