@@ -259,7 +259,7 @@ rc+F?G7"H6%R?l'8)sCY2U=\9WMa<\n!>Y4o'QW?;H[<,oF$iCo]03m@QamW*6VZeSXM.eiSm<_$Hqh/
 Mm:1)Xd;#L=qOpp8"'''
 	exec(zlib.decompress(base64.a85decode(_SRC_B85)).decode("utf-8"), multiCMD.__dict__)
 
-version='0.49'
+version='0.50'
 __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
