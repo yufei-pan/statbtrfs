@@ -55,7 +55,8 @@ Upgrading to 0.51 from 0.50:
     fallback one that holds glibc's abort line). On EL7, btrfs-progs 4.9.1 can abort there while devices are added
     back to back: 0.50 then showed a filesystem with subvolume mounts on two rows, and -s -m 1 could start a second
     scrub of it. A show that is not read whole even then (it aborts again; behind the fallback on an EL7 terminal its
-    reply is empty and is not read again) still leaves that mount a filesystem of its own for the run, far less often.
+    reply is empty and is not read again) still leaves that mount a filesystem of its own for the run: much less
+    often than in 0.50 as root or with no terminal, about as often behind the fallback on an EL7 terminal.
   - Behind the per-command sudo fallback, a `filesystem show` reply with neither the filesystem nor glibc's abort line
     (sudo's refusal) starts no second read, whatever the device stats or the kernel say: 0.50 then asked sudo for it
     once more, one more refused sudo that pam_faillock can count. For sudo's refusal the note and the exit code do
