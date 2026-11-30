@@ -61,8 +61,8 @@ Upgrading to 0.51 from 0.50:
     (sudo's refusal) starts no second read, whatever the device stats or the kernel say: 0.50 then asked sudo for it
     once more, one more refused sudo that pam_faillock can count. For sudo's refusal the note and the exit code do
     not change. An empty reply, which is what an abort leaves on an EL7 terminal (glibc writes its dump to the
-    terminal), is read the same way: where the device stats or the kernel asked for a second read, 0.50 read all
-    three again and could recover; 0.51 says "Could not fetch complete info for <mount>" and exits 2.
+    terminal), starts none either, and where the device stats or the kernel asked for a second read, 0.50 read all
+    three again and could recover: 0.51 says "Could not fetch complete info for <mount>" and exits 2.
   - Run as root, the btrfs commands get LIBC_FATAL_STDERR_=1: on EL7, when btrfs-progs 4.9.1 aborts, glibc's
     backtrace and memory map go into the reply statbtrfs reads, not onto the terminal, and the reply is read again as
     it is with no terminal.
