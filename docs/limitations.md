@@ -137,7 +137,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   6.x: each row marked MISSING; 4.9.1 leaves a missing device out and says "*** Some devices missing") has no device
   path to show, so it reads as a reply with no filesystem: no row, the note "Could not fetch complete info for <mount>:
   <the show's last line>. Skipping..." and exit 2, where a row saying "N missing" and exit 1 would say what is wrong. It
-  is read once more first (behind the per-command sudo fallback, when the device stats reply is btrfs's). 0.49 and 0.50
+  is read once more first (behind the per-command sudo fallback, only when the device stats reply is btrfs's). 0.49 and 0.50
   alike. Run on the parser and the table with the fixtures of both formats, not on a real filesystem whose devices are
   all gone.
 - Why: a reply has the filesystem in it only with its uuid, its bytes used and a device path (`_has_filesystem`, the
