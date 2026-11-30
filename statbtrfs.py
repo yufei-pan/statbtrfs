@@ -713,7 +713,8 @@ _STATS_FAILED_RX = re.compile(r'^ERROR: device stats ioctl failed on .+')
 # glibc's abort line of EL7's btrfs-progs 4.9.1 (`*** Error in `btrfs': corrupted size vs. prev_size: ...`), in a `device
 # stats` or a `filesystem show` reply: a line the btrfs process wrote, which sudo never does. It only decides whether a
 # reply is read once more and which line a note quotes, so a prefix test is enough. With a controlling terminal, EL7's
-# glibc writes it to /dev/tty instead, and such a reply has no line btrfs wrote.
+# glibc writes it to /dev/tty instead, unless LIBC_FATAL_STDERR_ is set (acquire_root sets it as root; sudo drops it):
+# behind the per-command sudo fallback on a terminal, such a reply has no line btrfs wrote.
 _ABORT_RX = re.compile(r"^\*\*\* Error in `btrfs'")
 
 def parse_stats_enodev(stats):
@@ -969,8 +970,8 @@ def _unclear(entry):
     refusal can count as a failed login, as a second read runs every command again: with such a reply nothing is asked
     again, whatever the other reply or the kernel says. A show reply is btrfs's with the filesystem in it or EL7's glibc
     abort line (_show_answered), a device stats reply with a counter, its own line for a failed query or that abort
-    line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only, and on a terminal
-    nothing)."""
+    line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only, or nothing where
+    glibc wrote them to a terminal)."""
     _fs, show, stats, _scrub, _forced, kernel = entry
     lines = [line for line in stats if line.strip()]
     answered = _show_answered(show) and (not USE_SUDO or any(
