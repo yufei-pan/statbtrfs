@@ -259,7 +259,7 @@ rc+F?G7"H6%R?l'8)sCY2U=\9WMa<\n!>Y4o'QW?;H[<,oF$iCo]03m@QamW*6VZeSXM.eiSm<_$Hqh/
 Mm:1)Xd;#L=qOpp8"'''
 	exec(zlib.decompress(base64.a85decode(_SRC_B85)).decode("utf-8"), multiCMD.__dict__)
 
-version='0.51'
+version='0.52'
 __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
@@ -363,11 +363,12 @@ def acquire_root(argv):
     if not _has_terminal():
         # No terminal (cron, ssh without -t, mssh): plain sudo can't ask, and where it wants a password PAM counts each
         # refusal as a failed login (pam_faillock locks the account for it); `sudo -n` counts none, but also refuses a
-        # sudo that signs in with no question (an ssh agent, Kerberos) or asks an askpass helper. One plain sudo of the
-        # command the run makes first, `btrfs filesystem show <first btrfs mount>`, run once more here, decides: the
-        # same sudoers rule judges it as the rest (a rule that lists btrfs's subcommands refuses `btrfs --version`).
-        # Where it runs (NOPASSWD, a sign-in with no question, an askpass helper), every command runs as plain sudo, as
-        # before; where it can't (one counted failure), as `sudo -n`. With no btrfs mount no command runs: no probe.
+        # sudo that signs in with no question (an ssh agent, Kerberos) or asks an askpass helper. One plain sudo of
+        # `btrfs filesystem show <first btrfs mount>`, a command the first poll makes too (where no pattern leaves that
+        # mount out), decides: the same sudoers rule judges it as the rest (a rule that lists btrfs's subcommands refuses
+        # `btrfs --version`). Where it runs (NOPASSWD, a sign-in with no question, an askpass helper), every command
+        # runs as plain sudo, as before; where it can't (one counted failure), as `sudo -n`. With no btrfs mount no
+        # command runs: no probe.
         mounts = find_btrfs_mounts()
         if mounts:
             _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, 'btrfs', 'filesystem', 'show', mounts[0]],
@@ -427,7 +428,8 @@ def execute_commands(commands):
 
 def btrfs_not_found():
     """Whether btrfs is missing from PATH (multiCMD's quiet=True hides its own "Command path not found"
-    line). Behind the per-command sudo fallback, sudo's own PATH decides: not checked."""
+    line). Behind the per-command sudo fallback, sudo's own PATH decides: not checked. run() asks it before any btrfs
+    command, wherever there is a btrfs mount: discovery reads the kernel's fsid, which needs no btrfs."""
     return not USE_SUDO and shutil.which('btrfs') is None
 
 PROC_MOUNTS = '/proc/self/mounts'
@@ -546,12 +548,10 @@ def forced_state(fs, candidates):
 BTRFS_IOC_FS_INFO = 0x8400941f  # _IOR(0x94, 31, struct btrfs_ioctl_fs_info_args): 1024 bytes, num_devices at 8, fsid at 16
 SYS_FS_BTRFS = '/sys/fs/btrfs'
 
-def kernel_devices(mount):
-    """(how many of its devices btrfs does not have open, the names of those it has open, flagged) of the filesystem
-    mounted at mount, or None where the kernel can't be asked (the mount does not open for this user, not Linux, a
-    kernel or a container without that folder). flagged: the count is devinfo/'s folders less the list (a kernel with
-    devinfo); else it is num_devices less the list, which a device added or a replace's target raises for a moment on
-    EL7 (the kernel counts it before it lists it): poll_filesystems() reads that again after KERNEL_SETTLE_SECONDS."""
+def kernel_fs_info(mount):
+    """(fsid, num_devices) of the filesystem mounted at mount, as the kernel answers BTRFS_IOC_FS_INFO (the call `btrfs
+    filesystem show <mount>` takes its uuid from; it answers a user who is not root): the fsid as show prints it. None
+    where the kernel can't be asked: the mount does not open for this user, or what opens there is not btrfs."""
     try:
         fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
@@ -559,18 +559,33 @@ def kernel_devices(mount):
     try:
         args = bytearray(1024)
         fcntl.ioctl(fd, BTRFS_IOC_FS_INFO, args)
-        fsid = bytes(args[16:32]).hex()
-        folder = os.path.join(SYS_FS_BTRFS, f"{fsid[:8]}-{fsid[8:12]}-{fsid[12:16]}-{fsid[16:20]}-{fsid[20:]}")
-        opened = sorted(os.listdir(os.path.join(folder, 'devices')))
-        try:
-            devinfo = len(os.listdir(os.path.join(folder, 'devinfo')))
-        except OSError:
-            return max(int.from_bytes(args[8:16], sys.byteorder) - len(opened), 0), opened, False
-        return max(devinfo - len(opened), 0), opened, True
     except OSError:
         return None
     finally:
         os.close(fd)
+    fsid = bytes(args[16:32]).hex()
+    return (f"{fsid[:8]}-{fsid[8:12]}-{fsid[12:16]}-{fsid[16:20]}-{fsid[20:]}",
+            int.from_bytes(args[8:16], sys.byteorder))
+
+def kernel_devices(mount):
+    """(how many of its devices btrfs does not have open, the names of those it has open, flagged) of the filesystem
+    mounted at mount, or None where the kernel can't be asked (the mount does not open for this user, not Linux, a
+    kernel or a container without that folder). flagged: the count is devinfo/'s folders less the list (a kernel with
+    devinfo); else it is num_devices less the list, which a device added or a replace's target raises for a moment on
+    EL7 (the kernel counts it before it lists it): poll_filesystems() reads that again after KERNEL_SETTLE_SECONDS."""
+    info = kernel_fs_info(mount)
+    if info is None:
+        return None
+    folder = os.path.join(SYS_FS_BTRFS, info[0])
+    try:
+        opened = sorted(os.listdir(os.path.join(folder, 'devices')))
+    except OSError:
+        return None
+    try:
+        devinfo = len(os.listdir(os.path.join(folder, 'devinfo')))
+    except OSError:
+        return max(info[1] - len(opened), 0), opened, False
+    return max(devinfo - len(opened), 0), opened, True
 
 def read_kernel_devices(fs):
     """kernel_devices() of the first of fs's mounts that answers, or None."""
@@ -583,22 +598,29 @@ def read_kernel_devices(fs):
 def discover_filesystems(mounts):
     """Group mountpoints into filesystems by UUID: [{'uuid': str | None, 'mounts': [...]}].
 
-    Subvolume mounts of one filesystem share its UUID, and status and scrub are per filesystem. A `btrfs filesystem
-    show` reply with no filesystem in it is read again once where it is btrfs's (_show_answered: as root any, behind the
-    per-command sudo fallback one with glibc's abort line), in one batch for all of them, and the second reply kept: on
-    EL7, btrfs-progs 4.9.1 aborts in some while devices are added and removed with no pause between, and the mount would
+    Subvolume mounts of one filesystem share its UUID, and status and scrub are per filesystem. The UUID is the kernel's
+    own fsid (kernel_fs_info: no btrfs command, so nothing there can abort or be refused). `btrfs filesystem show` is
+    asked only for a mount the kernel can't be asked about (it does not open for this user, or what opens there is not
+    btrfs), in one batch, and a reply with no filesystem in it is read again once where it is btrfs's (_show_answered:
+    as root any, behind the per-command sudo fallback one with glibc's abort line), the second reply kept: on EL7,
+    btrfs-progs 4.9.1 aborts in some while devices are added and removed with no pause between, and the mount would
     make a filesystem of its own, a second row and a second scrub of it. A mount whose UUID can't be read stays on its
     own (uuid None)."""
     mounts = list(mounts)
-    shows = list(execute_commands([["btrfs", "filesystem", "show", mount] for mount in mounts]))
-    again = [i for i, show in enumerate(shows) if _show_answered(show) and not _has_filesystem(show)]
-    if again:
-        for i, show in zip(again, execute_commands([["btrfs", "filesystem", "show", mounts[i]] for i in again])):
-            shows[i] = show
+    uuids = [(kernel_fs_info(mount) or (None,))[0] for mount in mounts]
+    asked = [i for i, uuid in enumerate(uuids) if uuid is None]
+    if asked:
+        shows = list(execute_commands([["btrfs", "filesystem", "show", mounts[i]] for i in asked]))
+        again = [n for n, show in enumerate(shows) if _show_answered(show) and not _has_filesystem(show)]
+        if again:
+            for n, show in zip(again, execute_commands([["btrfs", "filesystem", "show", mounts[asked[n]]] for n in again])):
+                shows[n] = show
+        for i, show in zip(asked, shows):
+            uuid = parse_show_uuid(show)
+            uuids[i] = uuid
     filesystems = []
     by_uuid = {}
-    for mount, show in zip(mounts, shows):
-        uuid = parse_show_uuid(show)
+    for mount, uuid in zip(mounts, uuids):
         if uuid is not None and uuid in by_uuid:
             by_uuid[uuid]['mounts'].append(mount)
             continue
@@ -679,8 +701,8 @@ def _show_answered(show):
     each refusal of sudo can count as a failed login: sudo's refusal; an empty reply (on EL7 at a terminal glibc writes
     its abort to the terminal), which can't be told from it; and btrfs's own "ERROR:" line, which is btrfs's but not a
     shape this rule matches: it recognizes the two above, not btrfs's error texts, which statbtrfs does not control.
-    One with no filesystem in it that is btrfs's is read again once, at discovery (discover_filesystems) and in each
-    read (poll_filesystems)."""
+    One with no filesystem in it that is btrfs's is read again once, at discovery (discover_filesystems, which asks show
+    only for a mount the kernel can't be asked about) and in each read (poll_filesystems)."""
     return not USE_SUDO or _has_filesystem(show) or any(_ABORT_RX.match(line) for line in show)
 
 def format_device_path(device_path, missing):
@@ -1477,10 +1499,11 @@ def run():
     acquire_root([f"--color={'always' if use_color else 'never'}"] + sys.argv[1:])
     screen = Screen(redraw=(args.scrub or args.watch) and sys.stdout.isatty())
 
-    discovered = discover_filesystems(find_btrfs_mounts())
-    if discovered and all(fs['uuid'] is None for fs in discovered) and btrfs_not_found():
+    mounts = find_btrfs_mounts()
+    if mounts and btrfs_not_found():
         print(f"{RED}btrfs not found on PATH: install btrfs-progs, or add its directory to PATH.{RESET}")
         return EXIT_FAILURE
+    discovered = discover_filesystems(mounts)
     filesystems = select_filesystems(discovered, args.pattern)
     if not filesystems:
         print(f"{RED}No Btrfs mounts found.{RESET}")
