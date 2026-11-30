@@ -88,6 +88,45 @@ STATS_MULTI_DEVICE = [
     "[/dev/nvme1n1].generation_errs  0",
 ]
 
+# Real btrfs-progs 4.9.1 (EL7) for a device mounted by a path that holds a space (two counts made non-zero).
+SHOW_SPACE_PATH = [
+    "Label: 'sampleb'  uuid: 17102333-c658-4e48-9122-36cd985e66c4",
+    "\tTotal devices 1 FS bytes used 128.00KiB",
+    "\tdevid    1 size 1.00GiB used 126.38MiB path /tmp/sample/dev dir/sample b",
+]
+STATS_SPACE_PATH = [
+    "[/tmp/sample/dev dir/sample b].write_io_errs    0",
+    "[/tmp/sample/dev dir/sample b].read_io_errs     4",
+    "[/tmp/sample/dev dir/sample b].flush_io_errs    0",
+    "[/tmp/sample/dev dir/sample b].corruption_errs  2",
+    "[/tmp/sample/dev dir/sample b].generation_errs  0",
+]
+
+# Real btrfs-progs 4.9.1, a raid1 mounted -o degraded whose devid 2 cannot be opened: show leaves it out and says so,
+# and stats still lists it, by the path it last had.
+SHOW_DEGRADED_OLD_REAL = [
+    "Label: 'samplea'  uuid: f3ebd532-2ec7-47fa-b47a-7fcd97786a63",
+    "\tTotal devices 2 FS bytes used 20.28MiB",
+    "\tdevid    1 size 1.00GiB used 212.75MiB path /tmp/sample/nodes/a1",
+    "\t*** Some devices missing",
+]
+STATS_DEGRADED_OLD_REAL = [f"[/tmp/sample/nodes/a{n}].{name:<16} 0" for n in (1, 2) for name in
+                           ("write_io_errs", "read_io_errs", "flush_io_errs", "corruption_errs", "generation_errs")]
+
+def make_stats(*devices):
+    """`btrfs device stats` output for these devices, every counter 0."""
+    return [f"[{device}].{name:<16} 0" for device in devices for name in
+            ("write_io_errs", "read_io_errs", "flush_io_errs", "corruption_errs", "generation_errs")]
+
+
+# A query that failed for the second device of SHOW_MULTI_DEVICE: btrfs-progs prints the first device's counters and,
+# on stderr (after stdout in a reply), the error from cmds-device.c ("device stats ioctl failed on %s: %s", 4.9.1 and
+# 6.2 alike; 4.9.1 goes on to the next device, 6.2 stops). Made up: no run gave a failed query other than ENODEV (the
+# kernel answers that for a device it keeps no counters of, which 0.48 reads as N/A, not a failed read: see
+# test_kernel_devices.py), so the reason on this line, "Operation not permitted", is only a plausible one.
+STATS_SECOND_DEVICE_FAILED = STATS_MULTI_DEVICE[:5] + [
+    "ERROR: device stats ioctl failed on /dev/nvme1n1: Operation not permitted"]
+
 SCRUB_NEVER = [
     "scrub status for 11111111-2222-3333-4444-555555555555",
     "no stats available",

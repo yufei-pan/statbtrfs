@@ -8,18 +8,29 @@ from fakes import (
     SCRUB_FINISHED_ERRORS,
     SCRUB_FINISHED_OK,
     SHOW_DEGRADED,
+    SHOW_DEGRADED_OLD_REAL,
     SHOW_INCOMPLETE,
+    SHOW_SPACE_PATH,
+    STATS_DEGRADED_OLD_REAL,
     STATS_MULTI_DEVICE,
+    STATS_SPACE_PATH,
     STATS_ZERO,
     SCRUB_FAILED_LOCKED_WARNING,
+    SCRUB_FAILED_READ,
+    SCRUB_FAILED_READ_MODERN,
     SCRUB_OLD_INTERRUPTED,
     FakeBtrfs,
     install_status,
     make_show,
+    make_stats,
     uuid_for,
 )
 
 HEALTHY = (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK)
+# fakes.STATS_NONZERO's counts, of a device that is not the one that failed
+STATS_NONZERO_SDA = ["[/dev/sda1].write_io_errs    0", "[/dev/sda1].read_io_errs     3",
+                     "[/dev/sda1].flush_io_errs    0", "[/dev/sda1].corruption_errs  12",
+                     "[/dev/sda1].generation_errs  1"]
 
 
 def _run(monkeypatch, argv, table=True):
@@ -45,7 +56,7 @@ def test_exit_ok_when_healthy(monkeypatch):
     [
         (make_show(uuid_for(1), "/dev/nvme0n1", "/dev/nvme1n1"), STATS_MULTI_DEVICE, SCRUB_FINISHED_OK),
         (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_ERRORS),
-        (SHOW_DEGRADED, STATS_ZERO, SCRUB_FINISHED_OK),
+        (SHOW_DEGRADED, make_stats("/dev/nvme0n1", "/dev/nvme1n1"), SCRUB_FINISHED_OK),
     ],
     ids=["device-errors", "scrub-errors", "degraded"],
 )
@@ -85,22 +96,26 @@ def test_exit_failure_when_the_scrub_status_cannot_be_read(monkeypatch, capsys, 
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)  # the re-reads
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, getattr(fakes, scrub))})
     assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
-    assert "Could not read the scrub status of /mnt/a." in capsys.readouterr().out
+    assert "Could not read the scrub status of /mnt/a" in capsys.readouterr().out
 
 
-# Replies btrfs device stats gives where it printed no counter: sudo refused the command (a sudoers rule that lists
-# some btrfs subcommands; `sudo -n` with no remembered password), or btrfs failed.
-NO_COUNTERS = [
-    pytest.param([], id="empty"),
-    pytest.param(["sudo: a password is required"], id="password"),
+# Replies a command gives where sudo refused it (a sudoers rule that lists some btrfs subcommands; `sudo -n` with no
+# remembered password; btrfs missing from sudo's PATH) or btrfs failed, and what the note about it then adds: the
+# reply's last line, without its full stop.
+REFUSALS = [
+    pytest.param([], "", id="empty"),
+    pytest.param(["sudo: a password is required"], ": sudo: a password is required", id="password"),
     pytest.param(["Sorry, user op is not allowed to execute '/usr/bin/btrfs device stats /mnt/a' as root on host."],
+                 ": Sorry, user op is not allowed to execute '/usr/bin/btrfs device stats /mnt/a' as root on host",
                  id="not-allowed"),
-    pytest.param(["ERROR: cannot open /mnt/a: No such file or directory"], id="btrfs-error"),
+    pytest.param(["sudo: btrfs: command not found"], ": sudo: btrfs: command not found", id="no-btrfs"),
+    pytest.param(["ERROR: getting device info for /mnt/a failed: Operation not permitted", ""],
+                 ": ERROR: getting device info for /mnt/a failed: Operation not permitted", id="btrfs-error"),
 ]
 
 
-@pytest.mark.parametrize("stats", NO_COUNTERS)
-def test_exit_failure_when_the_device_stats_cannot_be_read(monkeypatch, capsys, stats):
+@pytest.mark.parametrize("stats, said", REFUSALS)
+def test_exit_failure_when_the_device_stats_cannot_be_read(monkeypatch, capsys, stats, said):
     # Not "0 errors": the row says N/A, a note says why it is not green, and the exit code is 2, as for a scrub status
     # that could not be read.
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), stats, SCRUB_FINISHED_OK)})
@@ -108,8 +123,102 @@ def test_exit_failure_when_the_device_stats_cannot_be_read(monkeypatch, capsys, 
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_FAILURE
-    assert "Could not read the device stats of /mnt/a." in capsys.readouterr().out
+    assert f"Could not read the device stats of /mnt/a{said}." in capsys.readouterr().out.splitlines()
     assert [row[3:8] for row in rows] == [["N/A"] * 5]
+
+
+@pytest.mark.parametrize("show, said", REFUSALS)
+def test_a_filesystem_that_could_not_be_read_is_noted_with_what_was_said(monkeypatch, capsys, show, said):
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, STATS_ZERO, SCRUB_FINISHED_OK)})
+    assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
+    assert f"Could not fetch complete info for /mnt/a{said}. Skipping..." in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("scrub, said", REFUSALS[:4] + [
+    pytest.param(SCRUB_FAILED_LOCKED_WARNING, ": WARNING: failed to open status file: Resource temporarily unavailable",
+                 id="locked"),
+    pytest.param(SCRUB_FAILED_READ, ": WARNING: failed to read status: Connection reset by peer", id="failed-read"),
+    pytest.param(SCRUB_FAILED_READ_MODERN, ": WARNING: failed to read status: Connection reset by peer",
+                 id="failed-read-modern")])
+def test_a_scrub_status_that_could_not_be_read_is_noted_with_what_was_said(monkeypatch, capsys, scrub, said):
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)  # the re-reads
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, scrub)})
+    assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
+    assert f"Could not read the scrub status of /mnt/a{said}." in capsys.readouterr().out.splitlines()
+
+
+def test_device_stats_that_lack_a_missing_devices_counters_are_noted(monkeypatch, capsys):
+    # A degraded mount (show counts the device as missing) whose missing device's query failed: btrfs's own line says
+    # so.
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)
+    stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/sample/nodes/a2: "
+                                           "Operation not permitted"]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
+    assert _run(monkeypatch, []) == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
+    assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on "
+            "/tmp/sample/nodes/a2: Operation not permitted.") in capsys.readouterr().out
+
+
+def test_a_missing_device_whose_query_failed_with_enodev_is_counted_missing_not_unread(monkeypatch, capsys):
+    # The reply is made up (EL7 keeps counters for its own missing devices): ENODEV is N/A, and `missing` counts it.
+    stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/sample/nodes/a2: No such device"]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
+    assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
+    assert capsys.readouterr().out.splitlines() == [
+        "TABLE", "/mnt/a: error counters N/A for /tmp/sample/nodes/a2 (btrfs answered \"No such device\")."]
+    assert rows[0][1].endswith(", 1 missing")
+
+
+def test_a_device_whose_query_failed_with_enodev_is_not_missing_or_unread_where_show_lists_it_present(monkeypatch,
+                                                                                                    capsys):
+    # The same reply beside a show that lists the device present: N/A and a note, nothing missing, nothing unread: exit 0.
+    show = make_show(uuid_for(1), "/dev/sda1", "/dev/sdb1")
+    stats = STATS_ZERO[:5] + ["ERROR: device stats ioctl failed on /dev/sdb1: No such device"]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)
+    assert statbtrfs.main() == statbtrfs.EXIT_OK
+    assert "missing" not in rows[0][1]
+
+
+# A reply with the counters of some devices only: the others' query failed. What was read is shown and counts.
+@pytest.mark.parametrize("stats_b, code", [(STATS_ZERO, statbtrfs.EXIT_FAILURE),
+                                           (STATS_NONZERO_SDA, statbtrfs.EXIT_PROBLEMS)], ids=["zero", "errors"])
+def test_device_stats_of_some_devices_only_are_noted(monkeypatch, capsys, stats_b, code):
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)
+    show = make_show(uuid_for(1), "/dev/sda1", "/dev/sdb1")
+    stats = stats_b + ["ERROR: device stats ioctl failed on /dev/sdb1: Operation not permitted"]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
+    assert statbtrfs.main() == code
+    assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on "
+            "/dev/sdb1: Operation not permitted." in capsys.readouterr().out)
+    counts = [statbtrfs.color_error_count(n) for n in (0, 3, 0, 12, 1)] if stats_b is STATS_NONZERO_SDA else \
+        [statbtrfs.color_error_count(0)] * 5
+    assert [row[3:8] for row in rows] == [counts]
+
+
+@pytest.mark.parametrize("show, stats, counts", [(SHOW_DEGRADED_OLD_REAL, STATS_DEGRADED_OLD_REAL, (0, 0, 0, 0, 0)),
+                                                 (SHOW_SPACE_PATH, STATS_SPACE_PATH, (0, 4, 0, 2, 0))],
+                         ids=["degraded", "space-in-path"])
+def test_device_stats_of_every_device_need_no_note(monkeypatch, capsys, show, stats, counts):
+    # Real btrfs-progs 4.9.1: a degraded mount's stats list the missing device too (show counts it as missing: a
+    # problem, exit 1, with 0 errors in the row), and a path with a space is a device like any other (its two non-zero
+    # counts are in the row, exit 1).
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
+    assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS
+    assert "device stats" not in capsys.readouterr().out
+    assert [row[3:8] for row in rows] == [[statbtrfs.color_error_count(n) for n in counts]]
 
 
 def test_scrub_run_does_not_end_green_over_unreadable_device_stats(monkeypatch, capsys):
@@ -139,7 +248,7 @@ def test_plain_run_that_stays_unknown_reads_three_more_times_and_exits_2(monkeyp
     assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
     assert fake.status_polls == 4
     assert fake.clock == 1_000_000.0 + 3 * 0.5
-    assert "Could not read the scrub status of /mnt/a." in capsys.readouterr().out
+    assert "Could not read the scrub status of /mnt/a" in capsys.readouterr().out
 
 
 def test_plain_run_reads_again_after_a_lone_interrupted(monkeypatch):

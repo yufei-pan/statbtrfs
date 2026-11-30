@@ -48,39 +48,39 @@ def _status(monkeypatch, *mounts):
 
 # --- reading mountinfo --------------------------------------------------------
 
-# Real /proc/self/mountinfo, EL7 (3.10.0-1160.119.1), a filesystem with a subvolume mount, on VM 902.
+# Real /proc/self/mountinfo, EL7 (3.10.0-1160.119.1), a filesystem with a subvolume mount.
 REAL_HEALTHY = [
-    "85 40 0:39 / /root/sb043/a rw,relatime shared:67 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b rw,relatime shared:69 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a rw,relatime shared:67 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b rw,relatime shared:69 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 # The device swapped for dm-error, a write and sync: "error ... in cleanup_transaction: errno=-5 IO failure".
 REAL_FORCED = [
-    "85 40 0:39 / /root/sb043/a rw,relatime shared:67 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b rw,relatime shared:69 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a rw,relatime shared:67 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b rw,relatime shared:69 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 # mount -o ro.
 REAL_MOUNTED_RO = [
-    "85 40 0:39 / /root/sb043/a ro,relatime shared:67 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=5,subvol=/",
+    "85 40 0:39 / /root/sample/a ro,relatime shared:67 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=5,subvol=/",
 ]
 # A subvolume mounted -o ro beside a read-write mount of the same filesystem.
 REAL_ONE_MOUNT_RO = [
-    "85 40 0:39 / /root/sb043/a rw,relatime shared:67 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b ro,relatime shared:69 - btrfs /dev/mapper/sb043 rw,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a rw,relatime shared:67 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b ro,relatime shared:69 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 # `mount -o remount,ro` of one of two mounts: the other keeps rw on a read-only filesystem, as when forced, so
 # it is a candidate; BTRFS_IOC_START_SYNC then tells (EL7: success here, EROFS on a forced one).
 REAL_REMOUNTED_RO_BESIDE = [
-    "85 40 0:39 / /root/sb043/a ro,relatime shared:67 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=5,subvol=/",
-    "86 40 0:39 /sv /root/sb043/b rw,relatime shared:69 - btrfs /dev/mapper/sb043 ro,seclabel,space_cache,subvolid=257,subvol=/sv",
+    "85 40 0:39 / /root/sample/a ro,relatime shared:67 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=5,subvol=/",
+    "86 40 0:39 /sv /root/sample/b rw,relatime shared:69 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 
 
 @pytest.mark.parametrize("lines, forced", [
     (REAL_HEALTHY, set()),
-    (REAL_FORCED, {"/root/sb043/a", "/root/sb043/b"}),
+    (REAL_FORCED, {"/root/sample/a", "/root/sample/b"}),
     (REAL_MOUNTED_RO, set()),
     (REAL_ONE_MOUNT_RO, set()),
-    (REAL_REMOUNTED_RO_BESIDE, {"/root/sb043/b"}),
+    (REAL_REMOUNTED_RO_BESIDE, {"/root/sample/b"}),
 ], ids=["healthy", "forced", "mounted-ro", "one-mount-ro", "remounted-ro-beside"])
 def test_forced_read_only_on_real_el7_mountinfo(lines, forced):
     assert statbtrfs.parse_forced_read_only(lines) == forced
@@ -327,7 +327,7 @@ def test_d_with_a_skipped_status_that_stays_unknown_exits_2(monkeypatch, capsys)
     fake = _skipped_with_replies(monkeypatch, [None] + [SCRUB_FAILED_LOCKED_WARNING] * 9)
     assert _run(monkeypatch, ["-d", "7"]) == statbtrfs.EXIT_FAILURE
     assert fake.status_polls == 5  # the filter, the check, 3 re-reads
-    assert "Could not read the scrub status of /mnt/a." in capsys.readouterr().out
+    assert "Could not read the scrub status of /mnt/a" in capsys.readouterr().out
 
 
 # --- the ioctl answers for the whole filesystem ------------------------------------
@@ -418,14 +418,40 @@ def test_scrub_summary_with_a_kept_filesystem_that_has_device_errors_is_not_gree
 
 @pytest.mark.parametrize("show", [False, SHOW_INCOMPLETE], ids=["empty", "incomplete"])
 def test_scrub_summary_with_a_skipped_filesystem_that_cannot_be_read_is_not_green(monkeypatch, capsys, show):
+    # It has no row (no `btrfs filesystem show` to fill one), and is named all the same (0.46 did not count it).
     _recent(monkeypatch)
     _Fake(["/mnt/a", "/mnt/b"], polls=1, finished=["/mnt/a"], show_a=show).install(monkeypatch, statbtrfs)
     assert _run(monkeypatch, ["-d", "7"] + _SCRUB) == statbtrfs.EXIT_FAILURE
     out = capsys.readouterr().out
     assert "Could not fetch complete info for /mnt/a" in out
     assert "All scrubs finished" not in out
-    assert "Scrubs ended; some checks could not be made: see the notes above." in out
-    assert "problems found" not in out
+    assert "Scrubs ended; 1 skipped by -d needs attention." in out
+    assert "/mnt/a: skipped by -d, but it could not be checked: see the notes above" in out
+    assert "problem" not in out
+
+
+@pytest.mark.parametrize("stats_a", [
+    ["sudo: a password is required"],
+    [line.replace("/dev/sda1", "/dev/nvme0n1") for line in STATS_ZERO] + [
+        "ERROR: device stats ioctl failed on /dev/nvme1n1: Operation not permitted"],
+], ids=["unreadable", "one-device-of-two"])
+def test_scrub_summary_says_a_skipped_filesystem_with_only_failures_could_not_be_checked(monkeypatch, capsys, stats_a):
+    # Nothing was found wrong with it: 0.46 said it "has a problem".
+    class Fake(_Fake):
+        def _answer(self, command):
+            if command[:3] == ["btrfs", "filesystem", "show"] and command[-1] == "/mnt/a":
+                return make_show(uuid_for(1), "/dev/nvme0n1", "/dev/nvme1n1")
+            return super()._answer(command)
+
+    _recent(monkeypatch)
+    Fake(["/mnt/a", "/mnt/b"], polls=1, finished=["/mnt/a"], stats_a=stats_a).install(monkeypatch, statbtrfs)
+    code = _run(monkeypatch, ["-d", "7"] + _SCRUB)
+    out = capsys.readouterr().out
+    assert "Could not read the device stats of " in out
+    assert "Scrubs ended; 1 skipped by -d needs attention." in out
+    assert "/mnt/a: skipped by -d, but it could not be checked: see the notes above" in out
+    assert "has a problem" not in out
+    assert code == statbtrfs.EXIT_FAILURE
 
 
 def test_scrub_summary_of_healthy_filesystems_is_green(monkeypatch, capsys):

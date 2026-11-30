@@ -15,6 +15,7 @@ from fakes import (
     CommandMap,
     install_command_map,
     install_mounts,
+    make_stats,
 )
 
 
@@ -100,7 +101,7 @@ def test_main_table_flags_degraded_filesystem(monkeypatch, capsys):
     cm = _status_map_for_mounts(
         monkeypatch,
         MOUNT_LINES_SINGLE,
-        {"/mnt/a": (SHOW_DEGRADED, STATS_ZERO, SCRUB_FINISHED_OK)},
+        {"/mnt/a": (SHOW_DEGRADED, make_stats("/dev/nvme0n1", "/dev/nvme1n1"), SCRUB_FINISHED_OK)},
     )
     install_command_map(monkeypatch, cm, statbtrfs)
     captured = {}

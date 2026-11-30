@@ -5,26 +5,40 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### Missing btrfs not named behind the sudo fallback
 - Kind: known limitation
 - What the operator sees: run as a non-root user who can't re-exec statbtrfs under sudo, so that each btrfs
-  command runs through `sudo`, with btrfs-progs missing (or not on sudo's PATH): statbtrfs prints "Could not
-  fetch complete info … Skipping…" and exits 2, as 0.36 did, instead of "btrfs not found on PATH: …".
-- Why: sudo exits 1, not 127, for a missing command, and statbtrfs checks its own PATH only. Telling the case
-  apart would take another command and code path (asking sudo's PATH) for a rare setup.
+  command runs through `sudo`, whose rule for btrfs has NOPASSWD, with btrfs-progs missing (or not on sudo's PATH):
+  statbtrfs prints "Could not fetch complete info for <mount>: sudo: a password is required. Skipping…" and exits 2,
+  instead of "btrfs not found on PATH: …". With a password rule, from 0.49 the note ends with sudo's own "sudo:
+  btrfs: command not found" while the password asked at the start is remembered (measured on sudo 1.8.23, 1.9.5,
+  1.9.9 and 1.9.16, 2026-11-26), and with "sudo: a password is required" where nothing is remembered (cron, a
+  background run, an expired sign-in; measured on sudo 1.9.16).
+- Why: sudo exits 1, not 127, for a missing command, and statbtrfs checks its own PATH only. A command that matches
+  no rule makes sudo want a password before it says the command was not found, and `sudo -n` then says only "a
+  password is required" (on a terminal, and with no terminal where the first `btrfs filesystem show` could not run
+  through plain sudo). Telling the case apart would take
+  another command and code path (asking sudo's PATH) for a rare setup.
 - Revisit when: someone hits it.
 - Approved: 2026-10-23, the user chose "Known limitation (Recommended)".
 
 ### On a terminal, a sudo that signs in with no question is refused when it remembers nothing
 - Kind: known limitation
-- What the operator sees: statbtrfs run as a user (not root) through the per-command sudo fallback, on a
-  terminal, where sudo authenticates with no question and no NOPASSWD rule (an ssh agent through
-  pam_ssh_agent_auth, Kerberos) and remembers nothing at that moment: the status and cancel commands run as
-  `sudo -n`, which does not try, so they are refused: "Could not fetch complete info for <mount>. Skipping...",
-  exit 2, where 0.45 worked. That happens with sudo set to ask every time (`timestamp_timeout=0`); with -s or -w
-  and -i longer than sudo's timeout (5 minutes by default), from the first poll after the remembered sign-in ran
-  out, and a Ctrl-C cancel then says "Could not cancel the scrub on <mount>: sudo: a password is required."; and
-  in a background job whose input is not the terminal (`nohup statbtrfs -s &`, `statbtrfs </dev/null &`), from
-  the first command, also for a user whose sudo may run everything. Runs with no terminal (cron, ssh, mssh) are
-  not affected. Measured on sudo 1.9.16 and 1.8.23. sudo 1.9.9 (Ubuntu 22.04) runs PAM for `sudo -n`, so such a
-  sudo passes there, and each refusal of a password sudo there counts as a failed login where pam_faillock is on.
+- What the operator sees: statbtrfs run as a user (not root) through the per-command sudo fallback, on a terminal,
+  where sudo authenticates with no question and no NOPASSWD rule (an ssh agent through pam_ssh_agent_auth,
+  Kerberos) and remembers nothing at that moment: the status and cancel commands run as `sudo -n`, which does not
+  try, so they are refused: "Could not fetch complete info for <mount>: sudo: a password is required.
+  Skipping...", exit 2, where 0.45 worked. That happens with sudo set to ask every time (`timestamp_timeout=0`);
+  with -s or -w and -i longer than sudo's timeout (5 minutes by default), from the first poll after the remembered
+  sign-in ran out, and a Ctrl-C cancel then says "Could not cancel the scrub on <mount>: sudo: a password is
+  required."; and in a background job whose input is not the terminal (`nohup statbtrfs -s &`, `statbtrfs
+  </dev/null &`), from the first command, also for a user whose sudo may run everything. Runs with no terminal
+  (cron, ssh, mssh) are not affected. Measured on sudo 1.9.16 and 1.8.23. sudo 1.9.9 (Ubuntu 22.04) runs PAM for
+  `sudo -n`, so such a sudo passes there, and each refusal of a password sudo there counts as a failed login where
+  pam_faillock is on. Since 0.47 the scrub start on a terminal runs as `sudo -n` too (in the terminal's session,
+  so that a password sudo can start it), so such a sudo refuses it as well: "Could not start scrub on <mount>:
+  sudo: a password is required", exit 2 (0.46 started that scrub and then could not read its status, exit 2 too).
+  Also, from reading, not measured, one case with no terminal after all: with such a sudo (or an askpass helper),
+  where the first btrfs mount by name cannot be shown (another filesystem mounted over it, or a sudo rule that
+  lists mount paths and leaves that one out), the deciding plain sudo fails and every command runs as `sudo -n`
+  and is refused, exit 2, where 0.46 failed only that mount.
 - Why: telling "would ask" from "would not" takes running sudo without `-n`: on a terminal that is 0.45's hang (a
   stopped sudo, and a password typed into it shown in clear), and with no terminal a failed login that
   pam_faillock counts. The re-review after 0.46's second fix round looked for a design that removes this (a probe
@@ -33,90 +47,41 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   EL8's 1.9.5 lack it), which makes `sudo -n` sign in with no question, but then pam_faillock counts each refusal
   of a password sudo as a failed login, so it is no workaround where faillock is set.
 - Revisit when: someone hits it.
-- Approved: 2026-11-26, the user's pick "Known limitation, release (Recommended)" (relayed by the chief session).
+- Approved: 2026-11-26, the user's pick "Known limitation, release (Recommended)". Widened to the scrub start and
+  the no-terminal probe on 2026-11-30, chief's decision (C321), not the user's words: "widen the approved entry to
+  the scrub start".
 
-### -s through the per-command sudo fallback needs btrfs without a password
-- Kind: deferred
-- What the operator sees: statbtrfs runs as a user whose sudo may run btrfs but not statbtrfs, with a password
-  (no NOPASSWD), so each btrfs command runs through sudo. Where sudo is asked for the password at the start
-  (statbtrfs is in its terminal's foreground, whatever its input is, or its input is the terminal: a background
-  job stops at the prompt until `fg`), status and -w work on it (not with timestamp_timeout=0, and -w only while
-  -i is shorter than sudo's timestamp_timeout), but `statbtrfs -s` starts no scrub: each start fails with "sudo:
-  a terminal is required to read the password …" (sudo 1.8: "no tty present and no askpass program specified"),
-  and the run ends "Scrubs ended; N could not be started.", exit 2 when nothing else is wrong. A sudo with an
-  askpass helper set (SUDO_ASKPASS, sudo.conf) asks the helper instead and waits for it, as in 0.45. Where sudo
-  is not asked at the start (cron, ssh without -t, a background job of an interactive shell whose input is not
-  the terminal) and no askpass helper is set, every command fails at once,
-  "Could not fetch complete info …", exit 2. Running statbtrfs as root, or NOPASSWD for statbtrfs or for btrfs,
-  works; a password rule for statbtrfs itself works where sudo is asked at the start.
-- Why: run_detached() starts each scrub in a session of its own, so the terminal's Ctrl-C and hangup never reach
-  `btrfs scrub start`'s forked process, which cancels the scrub on SIGINT. That session has no terminal, and sudo
-  keeps the password it remembers per terminal (timestamp_type=tty, the default), so it finds none there and can't
-  ask (measured on a pty with sudo 1.8.23, 1.9.5 and 1.9.16, 2026-11-23).
-- Plan: start the scrub in a process group of its own within the terminal's session, as multiCMD does, so sudo
-  finds its remembered password while the terminal's Ctrl-C still reaches only statbtrfs; Python 3.6 to 3.10 have
-  no Popen(process_group=) and need another way to start it there. Measure on a real btrfs that the scrub outlives
-  statbtrfs and the terminal's hangup, also with sudo 1.9.14 or later, whose use_pty (on by default) runs the
-  command on a pty of sudo's own.
-- Revisit when: 0.47.
+### With no terminal, a password sudo counts one failed login a run
+- Kind: known limitation
+- What the operator sees: run with no terminal (cron, ssh without -t, mssh) as a user whose sudo wants a password
+  for btrfs, each run leaves one pam_faillock record: the one plain `sudo btrfs filesystem show <first btrfs
+  mount>` that decides whether the run's commands get `-n` (0.46 left one a command: 4, 3, 3 and 3 a run on sudo
+  1.8.23, 1.9.5, 1.9.9 and 1.9.16; since 0.47 1, 1, 3 and 1). On sudo 1.9.9, which runs PAM for `sudo -n`, each
+  command is still counted. Where the status commands need no password and only `btrfs scrub start` and `scrub
+  cancel` ask one, each scrub start with no terminal counts one on sudo 1.9.9 and 1.9.16 (none on 1.8.23 and
+  1.9.5), as in 0.46. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
+  cron run every 5 minutes can lock it, and on sudo 1.9.9, or with `-s` on three filesystems, a single run can. A
+  NOPASSWD rule, a no-question sign-in and an askpass helper leave none.
+- Workaround: NOPASSWD for btrfs, or run statbtrfs as root.
+- Why: telling "would ask" from "would not" with no terminal takes one sudo that may ask (and fails, counted);
+  asking `sudo -l` first and then always running `sudo -n` measured worse.
+- Revisit when: someone hits it.
+- Approved: chief's decision, 2026-11-30 (C322), not the user's words: a known limitation.
 
-### A sudo that refuses a status command is not named
-- Kind: deferred
-- What the operator sees: each btrfs command runs through sudo (with `-n` on a terminal) and sudo refuses one it
-  has no remembered password for (timestamp_timeout=0, -i longer than sudo's timeout, a run statbtrfs could not ask
-  in at the start), or one that sudoers does not allow: statbtrfs prints "Could not fetch complete info for
-  <mount>. Skipping...", "Could not read the scrub status of <mount>." or "Could not read the device stats of
-  <mount>." and exits 2 (1 when a problem is found elsewhere), without sudo's own words ("a password is
-  required", "Sorry, user … is not allowed to execute …").
-- Why: these notes never showed the reply of the command that failed. Before 0.46 the cases on a terminal hung
-  instead.
-- Plan: add the reply's last line to each note, as the cancel does (the scrub start's failure shows the first
-  line); that also names a btrfs missing behind sudo, which settles the known limitation above (it leaves this
-  file then).
-- Revisit when: 0.47.
-
-### With no terminal, a password sudo counts each refused command as a failed login
-- Kind: deferred
-- What the operator sees: statbtrfs runs with no terminal (cron, `ssh host statbtrfs`, mssh) as a user whose
-  sudo wants a password for btrfs, on a system that counts failed logins with pam_faillock (EL8 authselect
-  with-faillock, EL7 authconfig --enablefaillock, STIG and CIS profiles). Every btrfs command fails ("Could
-  not fetch complete info …", exit 2), and each counts as a failed login: one run locks the account, and the
-  user's right password is refused (sudo, su, password logins) until faillock's unlock_time passes or an
-  admin runs `faillock --reset`. As in 0.45. NOPASSWD for btrfs, or running statbtrfs as root, avoids it.
-- Why: with no terminal statbtrfs runs plain sudo, which can't ask but still runs PAM's authentication, and
-  pam_faillock records its failure. `sudo -n` records nothing, but also refuses a sudo that authenticates
-  with no question (an ssh agent, Kerberos), which works there now.
-- Plan: with no terminal, ask once at the start (acquire_root's `sudo -l` without -n), then `-n` on every
-  later command; measure that the later commands find the record a no-question sudo leaves. If they don't,
-  ask the user between `-n` and this behaviour.
-- Revisit when: 0.47.
-
-### A device stats reply that lacks one device's counters reads as the others' sum
-- Kind: deferred
-- What the operator sees: a filesystem of several devices where `btrfs device stats` fails for one of them
-  (btrfs-progs v6.14 has the message "device stats ioctl failed on <device>" for it, which would reach stderr), or
-  where a device's path holds a space: that device's counters are missing from the row, which shows the sum of
-  the others' (0 when they have no errors), with no note, and an exit code that ignores it (0 when nothing else is
-  wrong). A reply with no counters at all is reported (N/A, "Could not read the device stats of <mount>.", exit 2,
-  or 1 when a problem is found elsewhere).
-- Why: the row sums the lines statbtrfs can parse (`[<path>].<name> <count>`; any other shape is skipped), and a
-  reply with none is the only one it takes for unreadable.
-- Plan: first check what btrfs-progs prints and exits with for a device whose query failed (v6.14's message is
-  read from its binary only; EL7's 4.9.1 is not checked) and for a path with a space. Then read a counter by its
-  last two fields, and call the reply unreadable when it holds an error line, or the counters of fewer devices than
-  `btrfs filesystem show` lists.
-- Revisit when: 0.47.
-
-### -s with -d calls a skipped filesystem that could not be read "a problem"
-- Kind: deferred
-- What the operator sees: `statbtrfs -s -d N` that scrubs at least one filesystem, with another skipped as recently
-  scrubbed whose only failure is a read that failed (its device stats or scrub status): the run ends "<mount>:
-  skipped by -d, but it has a problem: see the table above" and "Scrubs ended; 1 skipped by -d needs attention.",
-  where nothing was found wrong and the filesystem could not be checked. The table, its notes and the exit code (2,
-  or 1 when a problem is found elsewhere) say it right. A run that skips every filesystem prints no such lines.
-- Why: the end lines take every skipped filesystem with a problem or a failure for one with "a problem".
-- Plan: say it "could not be checked" for one with only failures.
-- Revisit when: 0.47.
+### Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote is not read again
+- Kind: known limitation
+- What the operator sees: run as a user (not root) through the per-command sudo fallback, a `btrfs device stats`
+  reply with no line btrfs wrote (no counter, no failed query's own line, no glibc abort line of EL7's btrfs-progs
+  4.9.1) is a failed read at once and is never read again, whatever `filesystem show` or the kernel says: "Could
+  not read the device stats of <mount>: <its last line>", exit 2, as in 0.46. On EL7 at a terminal, glibc writes
+  btrfs-progs 4.9.1's abort line to the terminal, not into the reply, so a device stats abort there with no
+  counter before it is this case too (from glibc 2.17's source, not run). Run as root, every reply that is not
+  counters only is read again.
+- Why: such a reply can be sudo's refusal, and asking again can count another failed login with pam_faillock;
+  statbtrfs gets no exit code from the commands it runs through the fallback, and telling sudo's words from a
+  crash's would mean matching text it does not control.
+- Revisit when: the command runner carries an exit code, or someone hits it.
+- Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation.
 
 ### A forced read-only filesystem behind mounts statbtrfs can't open
 - Kind: known limitation
@@ -129,3 +94,16 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   statbtrfs as root avoids it.
 - Revisit when: an operator hits it on a setup where statbtrfs can't run as root.
 - Approved: 2026-11-08, the user chose "Approve (Recommended)".
+
+### `btrfs filesystem show` aborts under back-to-back device adds (EL7)
+- Kind: deferred (0.50)
+- What the operator sees: on EL7 (btrfs-progs 4.9.1), while devices are added and removed with no pause between, `btrfs
+  filesystem show` can abort (glibc's heap check): "Could not fetch complete info for <mount>: *** Error in `btrfs':
+  …" (glibc's abort line) and exit 2, once in a few dozen runs of a loop of nothing but adds and removes (measured as
+  root: 88 of 5,449 runs in 0.49, 203 of 5,478 in 0.46). 0.49 reads a filesystem again when its `device stats` reply
+  is not counters only, not when its show reply has no filesystem in it.
+- Why: the second read is triggered by what a reading says about a device or about its `device stats` reply. A show reply
+  with no filesystem has neither. Behind the per-command sudo fallback such a reply can be sudo's refusal, which each
+  counts as a failed login, so it is not read again there.
+- Plan: as root, read again a show reply with no filesystem in it, in the one second read every mode makes.
+- Revisit when: 0.50 is built.

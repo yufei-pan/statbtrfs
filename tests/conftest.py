@@ -54,6 +54,14 @@ def _no_mount_is_forced_read_only(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _kernel_devices_unknown(monkeypatch):
+    """The kernel's count and list of a filesystem's devices can't be read, never what the test host has mounted."""
+    import statbtrfs
+
+    monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: None, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _never_start_real_scrubs(monkeypatch):
     """-s tests must fake start_scrub(); never let one reach a real `btrfs scrub start`."""
     import statbtrfs

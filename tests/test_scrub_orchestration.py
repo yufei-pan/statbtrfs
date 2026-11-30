@@ -83,18 +83,118 @@ def test_exec_failure_is_a_failed_start_not_a_crash(monkeypatch):
     assert "Resource temporarily unavailable" in message
 
 
-@pytest.mark.parametrize("terminal", [True, False], ids=["terminal", "no-terminal"])
-def test_run_detached_prefixes_plain_sudo_in_per_command_mode(monkeypatch, terminal):
-    # Its session has no terminal, whether statbtrfs has one or not: sudo can't stop at a prompt there, so no -n,
-    # which would refuse a sudo that authenticates without a question (a PAM ssh agent, Kerberos) or asks an askpass
-    # helper.
-    monkeypatch.setattr(statbtrfs, "USE_SUDO", True)
+@pytest.mark.parametrize("use_sudo, terminal, plain, prefix, own_group", [
+    (True, True, True, ["sudo", "-n"], True),
+    (True, False, True, ["sudo"], False),
+    (True, False, False, ["sudo", "-n"], False),
+    (False, True, True, [], False),
+], ids=["sudo-terminal", "sudo-no-terminal", "sudo-no-terminal-refused", "root-terminal"])
+def test_run_detached_starts_in_a_group_of_its_own_and_in_the_terminals_session_only_through_sudo(
+        monkeypatch, use_sudo, terminal, plain, prefix, own_group):
+    # Through sudo on a terminal the start stays in the terminal's session, where sudo finds the password it remembers
+    # per terminal, in a process group of its own as multiCMD's commands are, and so as `sudo -n` as they are. Run as
+    # root, or with no terminal (where acquire_root's probe decides between plain sudo and `sudo -n`), it gets a
+    # session of its own, away from the terminal's hangup, as in 0.46.
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", use_sudo)
+    monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", plain)
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: terminal)
     seen = []
     monkeypatch.setattr(statbtrfs.subprocess, "call", lambda cmd, **kw: seen.append((cmd, kw)) or 0)
     run_detached(["btrfs", "scrub", "start", "/mnt/a"])
-    assert seen[0][0] == ["sudo", "btrfs", "scrub", "start", "/mnt/a"]
-    assert seen[0][1]["start_new_session"] is True
+    (command, kwargs), = seen
+    assert command == prefix + ["btrfs", "scrub", "start", "/mnt/a"]
+    group = {key: kwargs[key] for key in ("start_new_session", "process_group", "preexec_fn") if key in kwargs}
+    if not own_group:
+        assert group == {"start_new_session": True}
+    elif sys.version_info >= (3, 11):
+        assert group == {"process_group": 0}
+    else:
+        assert group == {"preexec_fn": os.setpgrp}
+
+
+# A session leader that has a pty as its terminal, as a shell or a statbtrfs run from one, starts a stand-in for `btrfs
+# scrub start` through run_detached as behind the per-command sudo (sudo itself left out). The stand-in forks its
+# "scrub" and exits, as btrfs does; the scrub writes down where it runs and every SIGINT or SIGHUP it gets.
+_STAND_IN = """
+import os, signal, sys, time
+record = sys.argv[1]
+if os.fork():
+    print('started')
+    sys.exit(0)
+def note(signum, frame):
+    with open(record, 'a') as f:
+        f.write('signal %d\\n' % signum)
+signal.signal(signal.SIGINT, note)
+signal.signal(signal.SIGHUP, note)
+try:
+    fd = os.open('/dev/tty', os.O_RDWR | os.O_NOCTTY)
+    foreground = os.tcgetpgrp(fd)
+    os.close(fd)
+except OSError:
+    foreground = -1  # no terminal
+with open(record, 'a') as f:
+    f.write('where sid=%d pgid=%d foreground=%d\\n' % (os.getsid(0), os.getpgrp(), foreground))
+deadline = time.time() + 20
+while time.time() < deadline and not os.path.exists(record + '.go'):
+    time.sleep(0.05)
+with open(record, 'a') as f:
+    f.write('done\\n')
+"""
+
+_LEADER = """
+import fcntl, os, signal, sys, termios, time
+sys.path.insert(0, sys.argv[1])
+# the terminal's Ctrl-C is for the scrub to miss; the leader, in the foreground group, records that it got it
+signal.signal(signal.SIGINT, lambda *a: open(sys.argv[4] + '.sigint', 'w').write('x'))
+signal.signal(signal.SIGHUP, signal.SIG_DFL)   # and its hangup ends the leader, as it ends a shell
+import statbtrfs
+fcntl.ioctl(os.open(sys.argv[2], os.O_RDWR | os.O_NOCTTY), termios.TIOCSCTTY, 0)  # a session leader: now our terminal
+statbtrfs.USE_SUDO = True
+statbtrfs._as_root = lambda command: command
+code, output = statbtrfs.run_detached([sys.executable, '-c', sys.argv[3], sys.argv[4]])
+deadline = time.time() + 20
+while time.time() < deadline and 'where' not in open(sys.argv[4]).read():
+    time.sleep(0.05)
+print('leader sid=%d pgid=%d start=%d %s' % (os.getsid(0), os.getpgrp(), code, output), flush=True)
+time.sleep(60)  # until the terminal hangs up
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="statbtrfs runs scrubs on Linux only")
+def test_a_scrub_started_in_the_terminals_session_gets_neither_its_ctrl_c_nor_its_hangup(tmp_path):
+    import pty
+    import subprocess
+    try:
+        master, slave = pty.openpty()
+    except OSError as e:
+        pytest.skip(f"no pseudo-terminal here: {e}")
+    record = tmp_path / "scrub"
+    record.write_text("")
+    leader = subprocess.Popen([sys.executable, "-c", _LEADER, os.path.dirname(statbtrfs.__file__), os.ttyname(slave),
+                               _STAND_IN, str(record)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, start_new_session=True)
+    os.close(slave)
+    try:
+        said = leader.stdout.readline().split()
+        assert said[:4] == ["leader", f"sid={leader.pid}", f"pgid={leader.pid}", "start=0"], leader.stderr.read()
+        assert said[4:] == ["started"]
+        os.write(master, b"\x03")  # Ctrl-C: SIGINT to the terminal's foreground group, the leader's
+        time.sleep(0.5)
+    finally:
+        os.close(master)  # the terminal hangs up: SIGHUP to the leader, which dies of it
+        leader.wait(timeout=30)
+    time.sleep(0.5)
+    (tmp_path / "scrub.go").write_text("")
+    deadline = time.time() + 30
+    while time.time() < deadline and "done" not in record.read_text():
+        time.sleep(0.05)
+    lines = record.read_text().splitlines()
+    assert leader.returncode == -signal.SIGHUP
+    assert (tmp_path / "scrub.sigint").exists()              # positive control: the Ctrl-C reached the foreground group
+    where = dict(field.split("=") for field in lines[0].split()[1:])
+    assert int(where["sid"]) == leader.pid                  # the terminal's session, so sudo finds its password
+    assert int(where["pgid"]) not in (leader.pid, int(where["foreground"]))  # a group of its own, not the foreground
+    assert lines[1:] == ["done"]                             # no SIGINT, no SIGHUP
 
 
 def _mounted(monkeypatch, read_only):
@@ -351,7 +451,7 @@ def test_a_run_that_ends_on_a_failed_status_read_exits_2(monkeypatch, capsys):
     code = _run(monkeypatch, ["-s", "-i", "1"])
     out = capsys.readouterr().out
     assert "/mnt/a: unknown" in out
-    assert "Could not read the scrub status of /mnt/a." in out
+    assert "Could not read the scrub status of /mnt/a" in out
     assert "All scrubs finished." not in out
     assert code == statbtrfs.EXIT_FAILURE
 

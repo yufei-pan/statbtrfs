@@ -34,23 +34,59 @@ unreadable /proc/self/mountinfo, or a filesystem that could not be asked whether
 read-only, no root); 130 interrupted; 141 the reader of stdout went away (| head).
 
 Known limitations (see docs/limitations.md):
-  - When each btrfs command has to run through sudo, a missing btrfs shows as "Could not fetch complete info …
-    Skipping…" rather than "btrfs not found on PATH".
-  - On a terminal, the status and cancel commands run through `sudo -n`, so a sudo that signs in with no question
-    (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch complete info".
+  - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs missing from sudo's PATH shows as
+    "Could not fetch complete info for <mount>: sudo: a password is required" rather than "btrfs not found".
+  - On a terminal, the status and cancel commands and the scrub start run through `sudo -n`, so a sudo that signs
+    in with no question (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch
+    complete info", "Could not start scrub".
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
+  - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
+    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
+    running statbtrfs as root, avoids it.
 
-Deferred to 0.47 (see docs/limitations.md):
-  - When each btrfs command has to run through sudo, -s starts no scrub while sudo wants a password for btrfs.
-    Until then, run statbtrfs as root, let sudo run statbtrfs itself (without a password where there is no
-    terminal), or let sudo run btrfs with NOPASSWD.
-  - With no terminal (cron, ssh, mssh), a sudo that wants a password for btrfs counts each refused command as a
-    failed login, which pam_faillock can lock the account for: give btrfs NOPASSWD there.
-  - The notes for a status that could not be read do not name what sudo refused.
-  - A device stats reply that lacks one device's counters reads as the sum of the others'.
-  - With -s -d, a skipped filesystem that could not be read is reported, at the end of a run that scrubs
-    another one, as having "a problem".
+Upgrading to 0.49 from 0.46:
+  - A device btrfs does not have open counts as missing also where `btrfs filesystem show` lists it as present (on
+    EL7: a device wiped, or swapped for a blank one at the same name, or a loop device detached, then a degraded
+    mount with no reboot since the filesystem was last mounted whole; on 6.1: a loop device detached, a sprout's own
+    device, or a disk that came back and was scanned without being opened): "<paths>, 1 missing", a
+    note "btrfs does not have 1 of its devices open (open: …)", and exit 1, where 0.46 showed every device present,
+    with exit 0 (2 after a scrub that did not complete). statbtrfs asks the kernel: from kernel 5.6 the devices in
+    /sys/fs/btrfs/<fsid>/devinfo/ less those in devices/ (a disk that came back and was scanned, but not opened
+    again, is still counted), on older kernels (EL7) its count of devices less the list of those open; where it
+    can't ask, it counts from `btrfs filesystem show` alone, as before.
+  - While a device is added, removed or replaced, btrfs's commands can answer for a moment as if one were gone. So a
+    filesystem whose reading says a device is missing, or whose device stats came back with anything but counters, is
+    read once more, at once, and the second reading counts: in every read (the table, -d, each poll of -s and -w),
+    all such filesystems together. On EL7, where the kernel's count says more is missing than show does, it waits
+    0.5 s first. A device that really is missing, or a lasting "No such device" reply (an EL7 sprout's seed), makes
+    each read one round of commands longer (on EL7, 0.5 s longer where only the kernel sees a missing device).
+    Behind the per-command sudo fallback, a device stats reply with no line btrfs wrote (sudo's refusal) is never
+    asked again, whatever show or the kernel says.
+  - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), -s now starts scrubs
+    with a password sudo too, on the password asked at the start: the start runs as `sudo -n` in the terminal's
+    session, in a process group of its own, so the terminal's Ctrl-C and hangup still don't reach the scrub. 0.46
+    said "Could not start scrub on <mount>: sudo: a terminal is required to read the password …" (sudo 1.9.5,
+    1.9.9 and 1.9.16; EL7's sudo 1.8.23: "no tty present and no askpass program specified"). With nothing
+    remembered (sudo set to ask every time, a background run that could not ask) it says "… a password is required",
+    also for a sudo that signs in with no question, which 0.46 started there (and then could not read: exit 2).
+  - With no terminal (cron, ssh, mssh) through that sudo, statbtrfs first runs `btrfs filesystem show` on the first
+    btrfs mount through plain sudo, to decide. Where it fails (one failed login a run with pam_faillock, where 0.46
+    counted one a command), every command runs as `sudo -n` (sudo 1.9.9 still counts each). Where it works, the
+    commands run as before, and a command sudo refuses (a password for `btrfs scrub start` only) is counted as in 0.46.
+  - The notes about what could not be read name what sudo or btrfs said: "Could not fetch complete info for
+    <mount>: sudo: a password is required. Skipping...", "Could not read the device stats of <mount>: Sorry, user …
+    is not allowed to execute …", "Could not read the scrub status of <mount>: WARNING: failed to open status file …".
+  - Device stats are read for a device path that holds a space (0.46 skipped them: 0 errors, or N/A). A device whose
+    query btrfs says failed now adds "Could not read the device stats of <mount>: <btrfs's line>" and
+    exit 2 (1 when a problem is found), where 0.46 showed the other devices' sum as the whole. A device whose query
+    btrfs answered with "No such device" (EL7 does so for a sprout's seed device) gets a note instead, "error counters
+    N/A for <device>", and no exit 2; when every query is answered so, no counters were read at all: "Could not read
+    the device stats of <mount>: <the reply's last line>" (the "No such device" line itself), exit 2, as in 0.46,
+    which printed no reason.
+  - -s -d: a skipped filesystem that could not be checked ends "skipped by -d, but it could not be checked: see the
+    notes above", where 0.46 said "it has a problem"; one whose `btrfs filesystem show` failed now counts in "N
+    skipped by -d need attention".
 
 Upgrading to 0.46 from 0.45:
   - When each btrfs command has to run through sudo (sudo allows btrfs but not statbtrfs), a command that sudo
