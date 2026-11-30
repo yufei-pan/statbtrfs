@@ -908,14 +908,16 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
 def poll_filesystems(filesystems):
     """poll_once(), with each filesystem whose reading says a device is missing, whose `btrfs filesystem show` reply
     has no filesystem in it, or whose `btrfs device stats` reply is not counters only, polled again once (one batch for
-    all of them), and the second reading kept. While a device is added, removed or replaced, btrfs's own commands
-    answer for a moment as if a device were gone: `filesystem show` marks one MISSING, `device stats` answers "No such
-    device" (btrfs-progs 6 then stops), btrfs-progs 4.9.1 aborts (in `device stats` and in `filesystem show`, under
-    back-to-back device adds on EL7). Each moment is inside one run of the command, so the next run is past it: asked
-    again at once, 624 of 624 "No such device" replies were whole on kernel 6.1, and the aborts of btrfs-progs 4.9.1
-    are inside one run too (most were whole when asked again). EL7's count (kernel_devices(), not flagged) has a
-    device before its list does: there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays reads
-    the same twice; a healthy filesystem is read once."""
+    all of them), and the second reading kept. Behind the per-command sudo fallback a second read needs a device stats
+    reply btrfs wrote, and a show reply with no filesystem in it counts only if it holds glibc's abort line (see
+    _unclear). While a device is added, removed or replaced, btrfs's own commands answer for a moment as if a device
+    were gone: `filesystem show` marks one MISSING, `device stats` answers "No such device" (btrfs-progs 6 then stops),
+    btrfs-progs 4.9.1 aborts (in `device stats` and in `filesystem show`, under back-to-back device adds on EL7). Each
+    moment is inside one run of the command, so the next run is mostly past it: asked again at once, 624 of 624 "No
+    such device" replies were whole on kernel 6.1, and 154 of 167 `filesystem show` aborts of btrfs-progs 4.9.1 on EL7
+    (as root; the other 13 aborted again, and are counted). EL7's count (kernel_devices(), not flagged) has a device
+    before its list does: there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays reads the same
+    twice; a healthy filesystem is read once."""
     polled = poll_once(filesystems)
     again = [i for i, entry in enumerate(polled) if _unclear(entry)]
     if again:
