@@ -45,6 +45,22 @@ Known limitations (see docs/limitations.md):
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
     running statbtrfs as root, avoids it.
 
+Upgrading to 0.51 from 0.50:
+  - A mounted filesystem whose `btrfs filesystem show` lists every device as missing (each row MISSING; btrfs-progs
+    4.9.1: no row and "*** Some devices missing") has its row, "N missing", and exit 1, where 0.50 said "Could not
+    fetch complete info for <mount>: *** Some devices missing. Skipping..." and exited 2.
+  - The `btrfs filesystem show` that groups the mounts by filesystem at the start is read once more where a reply has
+    no filesystem in it, by the rule each read follows since 0.50 (as root any such reply; behind the per-command sudo
+    fallback one that holds glibc's abort line). On EL7, btrfs-progs 4.9.1 can abort there while devices are added
+    back to back: 0.50 then showed a filesystem with subvolume mounts on two rows, and -s -m 1 could start a second
+    scrub of it.
+  - Behind the per-command sudo fallback, a `filesystem show` reply with neither the filesystem nor glibc's abort line
+    (sudo's refusal) starts no second read, whatever the device stats or the kernel say: 0.50 then asked sudo for it
+    once more, one more refused sudo that pam_faillock can count. The note and the exit code do not change.
+  - Run as root, the btrfs commands get LIBC_FATAL_STDERR_=1: on EL7, when btrfs-progs 4.9.1 aborts, glibc's
+    backtrace and memory map go into the reply statbtrfs reads, not onto the terminal, and the reply is read again as
+    it is with no terminal.
+
 Upgrading to 0.50 from 0.49:
   - A `btrfs filesystem show` reply with no filesystem in it is read once more too, in the same second read (the
     table, -d, each poll of -s and -w). On EL7, btrfs-progs 4.9.1 can abort in `filesystem show` while devices are
