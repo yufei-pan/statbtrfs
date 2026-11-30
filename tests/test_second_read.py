@@ -370,9 +370,9 @@ def test_behind_sudo_a_show_reply_with_no_filesystem_and_no_line_of_btrfs_is_not
     # to the terminal, not into the reply (from glibc 2.17's source, not run), so the reply is empty: not asked again
     # either, as in 0.49, though sudo let that command run, so asking again would count no failed login there. The
     # device stats here are counters and the kernel's count is level, so only the show reply could ask. Where the
-    # device stats or the kernel ask (a failed query's own line, EL7's count above its list), the batch runs all three
-    # commands again, a refused show too: the deferred (0.51) entry on a refused `filesystem show` in
-    # docs/limitations.md.
+    # device stats or the kernel ask (a failed query's own line, the kernel's count above its list: on a degraded mount
+    # at every read), the batch runs all three commands again, a refused show too: the deferred (0.51) entry on a
+    # refused `filesystem show` in docs/limitations.md.
     _behind_sudo(monkeypatch)
     run = _run(monkeypatch, capsys, {"/mnt/a": [(show, HEALTHY_STATS, OPEN), HEALTHY]})
     assert (run.code, len(run.batches), run.waits) == (statbtrfs.EXIT_FAILURE, 1, [])
