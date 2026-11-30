@@ -80,6 +80,16 @@ def test_exit_failure_when_a_filesystem_cannot_be_read(monkeypatch):
     assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
 
 
+@pytest.mark.parametrize("left_out", ["Label:", "\tTotal devices"], ids=["no-uuid", "no-bytes-used"])
+def test_a_show_reply_without_its_uuid_or_its_bytes_used_has_no_filesystem_in_it(monkeypatch, capsys, left_out):
+    # The filesystem is its uuid, its bytes used and a device: a reply short of one says nothing of it (a note, exit 2,
+    # no row), however many devices it lists.
+    show = [line for line in make_show(uuid_for(1)) if not line.startswith(left_out)]
+    install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, STATS_ZERO, SCRUB_FINISHED_OK)})
+    assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
+    assert "Could not fetch complete info for /mnt/a" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("scrub", ["SCRUB_ABORTED", "SCRUB_OLD_ABORTED", "SCRUB_OLD_INTERRUPTED"])
 def test_exit_failure_when_the_last_scrub_did_not_complete(monkeypatch, capsys, scrub):
     import fakes
