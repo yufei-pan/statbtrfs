@@ -5,30 +5,35 @@ row MISSING; 4.9.1 leaves a device whose path does not open out of the rows and 
 A reply cut short before its rows (Label and Total devices only) still has no filesystem in it: "Total devices" less
 the rows is not a device the show marked.
 
-The 6.x replies are made from the real rows of tests/test_kernel_devices.py (a disk removed while mounted, on 6.1); the
-4.9.1 replies are EL7's (see EL7_EVERY_DEVICE_MISSING)."""
+Real, from EL7 on 2026-11-30 (kernel 3.10.0-1160.119.1, btrfs-progs 4.9.1): a raid1 of two loop devices mounted by
+device nodes of its own, whose two nodes were then removed while it was mounted (the kernel still had both open), and
+its `device stats` reply. Made up from the real rows of tests/test_kernel_devices.py (a disk removed while mounted, on
+6.1): the 6.x reply, each row marked MISSING; and the reply cut short."""
 import pytest
 
 import statbtrfs
 from fakes import SCRUB_FINISHED_OK, install_status, make_stats
 
-UUID = "c55484cd-48ea-487b-a7a4-119fddd91572"
-
-# EL7 (btrfs-progs 4.9.1): a raid1 whose two device nodes no longer open (each row left out, then the missing line).
-EL7_EVERY_DEVICE_MISSING = [f"Label: 'test'  uuid: {UUID}", "\tTotal devices 2 FS bytes used 30.34MiB",
-                            "\t*** Some devices missing", ""]
-EL7_EVERY_DEVICE_MISSING_STATS = make_stats("/dev/sdb", "/dev/sdc")
+# EL7: each device whose path does not open is left out of the rows, then the missing line (a raid1; one device).
+EL7_EVERY_DEVICE_MISSING = ["Label: 'b051pair'  uuid: d1cccd38-7e49-452a-a7e0-5d2076c487b8",
+                            "\tTotal devices 2 FS bytes used 20.28MiB", "\t*** Some devices missing", ""]
+EL7_EVERY_DEVICE_MISSING_STATS = make_stats("/tmp/b051sb/nodes/b", "/tmp/b051sb/nodes/c")
+EL7_THE_ONE_DEVICE_MISSING = ["Label: 'b051single'  uuid: 56cab693-8b56-452e-adef-62ba23b8faa6",
+                              "\tTotal devices 1 FS bytes used 20.22MiB", "\t*** Some devices missing", ""]
+EL7_THE_ONE_DEVICE_MISSING_STATS = make_stats("/tmp/b051sb/nodes/a")
 # 6.x: each row marked MISSING, as 6.1's scsi_debug disk removed while mounted was.
-DEB_EVERY_DEVICE_MISSING = [f"Label: 'test'  uuid: {UUID}", "\tTotal devices 2 FS bytes used 30.34MiB",
+DEB_EVERY_DEVICE_MISSING = ["Label: 'test'  uuid: c55484cd-48ea-487b-a7a4-119fddd91572",
+                            "\tTotal devices 2 FS bytes used 20.28MiB",
                             "\tdevid    1 size 0 used 0 path /dev/sdb MISSING",
                             "\tdevid    2 size 0 used 0 path /dev/sdc MISSING", ""]
 DEB_EVERY_DEVICE_MISSING_STATS = make_stats("/dev/sdb", "/dev/sdc")
 # A reply cut short after its Total devices line: no row, no missing line.
-CUT_SHORT = [f"Label: 'test'  uuid: {UUID}", "\tTotal devices 2 FS bytes used 30.34MiB"]
+CUT_SHORT = EL7_EVERY_DEVICE_MISSING[:2]
 
 EVERY_DEVICE_MISSING = {
-    "4.9.1": (EL7_EVERY_DEVICE_MISSING, EL7_EVERY_DEVICE_MISSING_STATS),
-    "6.x": (DEB_EVERY_DEVICE_MISSING, DEB_EVERY_DEVICE_MISSING_STATS),
+    "4.9.1": (EL7_EVERY_DEVICE_MISSING, EL7_EVERY_DEVICE_MISSING_STATS, "2 missing", "20.28MiB"),
+    "4.9.1-one-device": (EL7_THE_ONE_DEVICE_MISSING, EL7_THE_ONE_DEVICE_MISSING_STATS, "1 missing", "20.22MiB"),
+    "6.x": (DEB_EVERY_DEVICE_MISSING, DEB_EVERY_DEVICE_MISSING_STATS, "2 missing", "20.28MiB"),
 }
 
 
@@ -47,10 +52,10 @@ def _run(monkeypatch, capsys, show, stats, argv=()):
 
 @pytest.mark.parametrize("progs", sorted(EVERY_DEVICE_MISSING))
 def test_a_filesystem_with_every_device_missing_has_its_row_and_exits_1(monkeypatch, capsys, progs):
-    show, stats = EVERY_DEVICE_MISSING[progs]
+    show, stats, cell, used = EVERY_DEVICE_MISSING[progs]
     code, rows, out, reads = _run(monkeypatch, capsys, show, stats)
     assert code == statbtrfs.EXIT_PROBLEMS, out
-    assert [row[:3] for row in rows] == [["/mnt/a", "2 missing", "30.34MiB"]]
+    assert [row[:3] for row in rows] == [["/mnt/a", cell, used]]
     assert not any("Could not" in line for line in out), out
     assert reads == 2  # a missing device is read once more first, as any is
 
@@ -59,16 +64,25 @@ def test_a_filesystem_with_every_device_missing_has_its_row_and_exits_1(monkeypa
 def test_behind_sudo_a_filesystem_with_every_device_missing_has_its_row_too(monkeypatch, capsys, progs):
     monkeypatch.setattr(statbtrfs, "acquire_root", lambda argv: None)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", True)
-    show, stats = EVERY_DEVICE_MISSING[progs]
+    show, stats, cell, used = EVERY_DEVICE_MISSING[progs]
     code, rows, out, reads = _run(monkeypatch, capsys, show, stats)
+    assert (code, [row[1] for row in rows], reads) == (statbtrfs.EXIT_PROBLEMS, [cell], 2), out
+
+
+def test_where_the_kernel_still_has_every_device_open_shows_count_stands(monkeypatch, capsys):
+    # EL7's answer beside the real reply: the kernel lists loop1 and loop2 open and counts none missing; the larger
+    # count (show's) stands, as for one device missing, with no note of the kernel's and no wait.
+    monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: (0, ["loop1", "loop2"], False))
+    code, rows, out, reads = _run(monkeypatch, capsys, EL7_EVERY_DEVICE_MISSING, EL7_EVERY_DEVICE_MISSING_STATS)
     assert (code, [row[1] for row in rows], reads) == (statbtrfs.EXIT_PROBLEMS, ["2 missing"], 2), out
+    assert out == ["TABLE"]
 
 
 def test_a_show_cut_short_before_its_rows_has_no_filesystem_in_it(monkeypatch, capsys):
     # "Total devices 2" and no row: not two devices missing, a reply that says nothing of them.
     code, rows, out, reads = _run(monkeypatch, capsys, CUT_SHORT, make_stats("/dev/sdb", "/dev/sdc"))
     assert (code, rows) == (statbtrfs.EXIT_FAILURE, []), out
-    assert "Could not fetch complete info for /mnt/a: Total devices 2 FS bytes used 30.34MiB. Skipping..." in out
+    assert "Could not fetch complete info for /mnt/a: Total devices 2 FS bytes used 20.28MiB. Skipping..." in out
 
 
 @pytest.mark.parametrize("show, has", [(EL7_EVERY_DEVICE_MISSING, True), (DEB_EVERY_DEVICE_MISSING, True),
