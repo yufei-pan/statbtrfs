@@ -19,6 +19,18 @@ def _assume_root(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _libc_fatal_stderr_restored():
+    """acquire_root() run as root (every main() under _assume_root) sets LIBC_FATAL_STDERR_ in this process's
+    environment: put it back as it was after each test."""
+    saved = os.environ.get("LIBC_FATAL_STDERR_")
+    yield
+    if saved is None:
+        os.environ.pop("LIBC_FATAL_STDERR_", None)
+    else:
+        os.environ["LIBC_FATAL_STDERR_"] = saved
+
+
+@pytest.fixture(autouse=True)
 def _assume_btrfs_installed(monkeypatch):
     """Tests fake the btrfs output; an empty fake must not make main() probe for a real btrfs
     (GitHub's runners may not have btrfs-progs)."""

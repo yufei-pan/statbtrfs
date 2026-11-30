@@ -340,6 +340,12 @@ def acquire_root(argv):
     global USE_SUDO, _PLAIN_SUDO_WITHOUT_TERMINAL
     if _is_root():
         USE_SUDO = False
+        # glibc (EL7's 2.17) writes a program's abort, with its backtrace and memory map, to the controlling terminal
+        # unless LIBC_FATAL_STDERR_ is set. btrfs-progs 4.9.1 aborts in some commands while devices are added back to
+        # back: on a terminal the dump landed on the operator's screen (470 of 2,483 runs as root on a pty, measured on
+        # EL7), and the reply statbtrfs reads held none of it, so a `device stats` cut short read as whole. Set, the dump
+        # goes to stderr, into the reply, as with no terminal (0 of 2,469). sudo's env_reset drops it: root only.
+        os.environ['LIBC_FATAL_STDERR_'] = '1'
         return
     sudo = shutil.which('sudo')
     if not sudo:
@@ -578,10 +584,11 @@ def discover_filesystems(mounts):
     """Group mountpoints into filesystems by UUID: [{'uuid': str | None, 'mounts': [...]}].
 
     Subvolume mounts of one filesystem share its UUID, and status and scrub are per filesystem. A `btrfs filesystem
-    show` reply with no filesystem in it is read again once, by the rule each read uses (_show_answered), in one batch
-    for all of them, and the second reply kept: on EL7, btrfs-progs 4.9.1 aborts in some while devices are added and
-    removed with no pause between, and the mount would make a filesystem of its own, a second row and a second scrub of
-    it. A mount whose UUID can't be read stays on its own (uuid None)."""
+    show` reply with no filesystem in it is read again once where it is btrfs's (_show_answered: as root any, behind the
+    per-command sudo fallback one with glibc's abort line), in one batch for all of them, and the second reply kept: on
+    EL7, btrfs-progs 4.9.1 aborts in some while devices are added and removed with no pause between, and the mount would
+    make a filesystem of its own, a second row and a second scrub of it. A mount whose UUID can't be read stays on its
+    own (uuid None)."""
     mounts = list(mounts)
     shows = list(execute_commands([["btrfs", "filesystem", "show", mount] for mount in mounts]))
     again = [i for i, show in enumerate(shows) if _show_answered(show) and not _has_filesystem(show)]

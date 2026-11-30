@@ -69,6 +69,25 @@ def test_acquire_root_as_root_runs_nothing(monkeypatch):
     assert statbtrfs.USE_SUDO is False
 
 
+def test_run_as_root_the_commands_get_libc_fatal_stderr(monkeypatch):
+    # glibc (EL7's 2.17) writes an abort's dump to the controlling terminal unless LIBC_FATAL_STDERR_ is set; set, it
+    # goes to stderr, into the reply. A real child of multiCMD's, as the btrfs commands are, gets it.
+    monkeypatch.setattr(statbtrfs, "_is_root", lambda: True)
+    monkeypatch.delenv("LIBC_FATAL_STDERR_", raising=False)
+    statbtrfs.acquire_root([])
+    assert statbtrfs.execute_command(["sh", "-c", "echo ${LIBC_FATAL_STDERR_-unset}"]) == ["1"]
+
+
+def test_behind_the_fallback_libc_fatal_stderr_is_not_set(monkeypatch, non_root):
+    # sudo's env_reset would drop it: the fallback leaves the environment as it found it.
+    _sudo_list_returns(monkeypatch, 1)
+    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: [])
+    monkeypatch.delenv("LIBC_FATAL_STDERR_", raising=False)
+    statbtrfs.acquire_root([])
+    assert statbtrfs.USE_SUDO is True
+    assert "LIBC_FATAL_STDERR_" not in os.environ
+
+
 def test_acquire_root_without_sudo_exits(monkeypatch, capsys):
     monkeypatch.setattr(statbtrfs, "_is_root", lambda: False)
     monkeypatch.setattr(statbtrfs.shutil, "which", lambda name: None)
