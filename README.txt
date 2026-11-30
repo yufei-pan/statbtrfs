@@ -45,6 +45,17 @@ Known limitations (see docs/limitations.md):
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
     running statbtrfs as root, avoids it.
 
+Upgrading to 0.52 from 0.51:
+  - The mounts are grouped by filesystem at the start by the kernel's own filesystem id (BTRFS_IOC_FS_INFO, which
+    answers a user who is not root), not by `btrfs filesystem show`: a run makes one btrfs command fewer for each
+    btrfs mount statbtrfs can open (behind the per-command sudo fallback, one sudo fewer). Only a mount it cannot
+    open (behind the fallback, a mount point closed to the user) is still asked through show, read as in 0.51, so a
+    show that aborts at the start (EL7, devices added back to back) can split off only that mount as a filesystem of
+    its own for the run.
+  - With btrfs missing from PATH, "btrfs not found on PATH" is said before any command runs.
+  - Where sudo refuses every btrfs command, "Could not fetch complete info" comes once for each filesystem, naming all
+    its mounts, where 0.51 gave one note (and with -s one scrub start) for each mount.
+
 Upgrading to 0.51 from 0.50:
   - A mounted filesystem whose `btrfs filesystem show` lists every device as missing (each row MISSING; btrfs-progs
     4.9.1: no row and "*** Some devices missing") has its row, "N missing", and exit 1, where 0.50 said "Could not

@@ -68,6 +68,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: chief's decision, 2026-11-30 (C322), not the user's words: a known limitation.
 
+<!-- DRAFT for the main session (0.52 build): this entry's case (1) and its "Revisit when" are narrowed as the 0.52
+     design proposes, with its numbers. The narrower entry waits on the question to the user (Q2), so the Approved line
+     is left as it was. Settle it, then remove this comment. -->
 ### Behind the per-command sudo fallback, a device stats or `filesystem show` reply with no line it recognizes as btrfs's is not read again
 - Kind: known limitation
 - What the operator sees: run as a user (not root) through the per-command sudo fallback, a `btrfs device stats`
@@ -81,14 +84,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   with no filesystem in it: behind the fallback only one holding glibc's abort line is read again; any other (sudo's
   refusal, an empty one, or btrfs's own "ERROR:" line) is not: "Could not fetch complete info for <mount>", exit 2,
   as in 0.49. Run as root, every such show reply is read again. Two results of this, widened on 2026-11-30:
-  1. A `filesystem show` at discovery (the one that groups the mounts by filesystem) that is not read whole leaves
-     that mount a filesystem of its own for the run: two rows for one filesystem with subvolume mounts, and under
-     `-s` "Scrub already running on <mount>; counting it as running" for the second row (`-s -m 1` can start a
-     second scrub of it once the first ends). Behind the fallback on an EL7 terminal its reply is empty and is not
-     read again; as root, or with no terminal, it happens only when the show aborts again on the read again. On
-     EL7 under back-to-back device adds, runs split (0.50 in brackets): as root 23 of 4,442 (533 of 4,505) with no
-     terminal, 12 of 2,613 (363 of 2,630) on a terminal; behind the fallback 3 of 2,220 (224 of 2,242) with no
-     terminal, 104 of 1,041 (118 of 1,029) on a terminal.
+  1. A `filesystem show` at discovery that is not read whole leaves that mount a filesystem of its own for the run:
+     two rows for one filesystem with subvolume mounts, and under `-s` "Scrub already running on <mount>; counting it
+     as running" for the second row (`-s -m 1` can start a second scrub of it once the first ends). Since 0.52 the
+     mounts are grouped by the kernel's own filesystem id, and only a mount statbtrfs cannot open itself (behind the
+     fallback, a mount point closed to the user) is asked through `filesystem show`, read as in 0.51. On EL7 under
+     back-to-back device adds, one of four mounts closed to the user, runs split (0.51 in brackets): 10 of 5,242 (2
+     of 4,560) with no terminal, 66 of 2,119 (165 of 1,854) on a terminal. With every mount open, and as root, none.
   2. In one shape 0.51 is worse than 0.50, never seen in 0.50's 1,029 runs behind the fallback on an EL7 terminal
      (about 20 of its show replies were empty there, none beside a device stats or kernel reading that asked for
      a second read): a poll whose show aborted to an empty reply while the device stats or the kernel asked for a
@@ -101,10 +103,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   filesystem and glibc's abort line, not btrfs's error texts. (2) is that trade: an empty reply can't be told from
   sudo's refusal, and 0.50 asked a refused show once more where another reading asked for a second read, the failed
   login 0.51 no longer counts.
-- Revisit when: the command runner carries an exit code, or someone hits it. For (1), also when grouping the mounts
-  by the kernel's own fsid at discovery (`BTRFS_IOC_FS_INFO`, which `kernel_devices()` already reads) is built: with
-  `filesystem show` only for a mount that does not open, a show abort at discovery could then split only a mount
-  that does not open.
+- Revisit when: the command runner carries an exit code, or someone hits it. For (1), also when a mount statbtrfs
+  cannot open is grouped without `filesystem show` (statfs's f_fsid needs no open).
 - Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation. Widened to `filesystem
   show` replies: chief's decision, 2026-11-30 (C328), not the user's words. Widened on 2026-11-30 to a show at
   discovery that is not read whole and to one poll shape worse than 0.50: chief's decision, 2026-11-30 (C340), not
