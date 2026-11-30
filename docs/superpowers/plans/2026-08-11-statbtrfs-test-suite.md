@@ -115,7 +115,7 @@ Add `import pytest` at top.
 - [ ] **Step 2: Run test to verify it fails**
 
 ```bash
-cd /mnt/klein/work/cas/statbtrfs
+cd <cas checkout>/statbtrfs
 pip install -q 'pytest>=7,<9' 'pytest-cov>=4,<6'
 # Without conftest yet, run via PYTHONPATH:
 PYTHONPATH=. pytest tests/test_import_seams.py -v
@@ -338,7 +338,7 @@ Do not change CLI flags, messages, or scrub logic.
 - [ ] **Step 5: Run seam tests to verify they pass**
 
 ```bash
-cd /mnt/klein/work/cas/statbtrfs
+cd <cas checkout>/statbtrfs
 pytest tests/test_import_seams.py -v
 ```
 
@@ -1083,7 +1083,7 @@ Keep existing usage/install text intact.
 - [ ] **Step 3: Run full unit suite + coverage gate**
 
 ```bash
-cd /mnt/klein/work/cas/statbtrfs
+cd <cas checkout>/statbtrfs
 pip install -r requirements-dev.txt
 pytest
 pytest --cov=statbtrfs --cov-fail-under=85 --cov-report=term-missing
