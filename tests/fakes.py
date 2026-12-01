@@ -508,11 +508,21 @@ class FakeBtrfs:
         return self
 
 
-# The kernel's btrfs calls by their numbers (x86 and ARM), so that the fake answers each by its own.
-IOC_NAMES = {0x8400941f: "FS_INFO", 0xd000941e: "DEV_INFO", 0xc4089434: "GET_DEV_STATS", 0xc0109414: "SPACE_INFO"}
-IOC = {name: request for request, name in IOC_NAMES.items()}
+# The kernel's btrfs calls by their numbers, so that the fake answers each by its own: linux/ioctl.h's _IOC (direction 2
+# read, 3 read and write; size; magic 0x94; number), with the numbers and the argument sizes of linux/btrfs.h
+# (BTRFS_IOC_FS_INFO _IOR nr 31, btrfs_ioctl_fs_info_args 1024 bytes; DEV_INFO _IOWR 30, 4096 bytes; GET_DEV_STATS
+# _IOWR 52, 1032 bytes; SPACE_INFO _IOWR 20, the 16-byte header). The same on x86 and ARM.
+def _ioc(direction, nr, size):
+    return (direction << 30) | (size << 16) | (0x94 << 8) | nr
+
+
+IOC = {"FS_INFO": _ioc(2, 31, 1024), "DEV_INFO": _ioc(3, 30, 4096), "GET_DEV_STATS": _ioc(3, 52, 1032),
+       "SPACE_INFO": _ioc(3, 20, 16)}
+IOC_NAMES = {request: name for name, request in IOC.items()}
 GiB = 1024 ** 3
 NO_ERRORS = (0, 0, 0, 0, 0)
+# The flags of the space slots the kernel gives (linux/btrfs_tree.h; the global reserve is bit 49).
+DATA_RAID1, SYSTEM_RAID1, METADATA_RAID1, GLOBAL_RESERVE = 0x11, 0x12, 0x14, 1 << 49
 
 
 def _u64(value):
@@ -520,20 +530,24 @@ def _u64(value):
 
 
 class FakeKernel:
-    """The kernel as statbtrfs asks it, faked at the calls it makes: os.open of a mount or of a device path, os.stat of
-    a device path, and fcntl.ioctl on an open mount (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO). The real
-    kernel_fs_info and kernel_reading are put back (conftest replaces them); kernel_devices stays as the test sets it.
+    """The kernel as statbtrfs asks it, faked at the calls it makes: os.open of a mount or of a device path, and
+    fcntl.ioctl on an open mount (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO); a device path the kernel
+    lists is its own name for os.path.realpath. The real kernel_fs_info and kernel_reading are put back (conftest
+    replaces them); kernel_devices stays as the test sets it.
 
     mounts: {mount: fsid}. devices: {fsid: {devid: (path, counters)}}, counters the five numbers in the kernel's order
     (write, read, flush, corruption, generation), or the errno the counters call fails with (errno.ENODEV: none kept);
-    a fsid not listed has one device, devid 1 at /dev/sda, with no errors. used: the used bytes of each space slot.
-    closed: mounts that do not open (EACCES, as a mode 700 directory for a user who is not root). not_btrfs: mounts that
-    open and refuse every call (ENOTTY, another filesystem mounted over it). nodes: {device path: errno its open fails
-    with, 0 for none} (ENOENT: not there; EACCES: there, closed to the user); a device path the kernel lists opens.
-    fails: {call name: errno} that call fails with. Any other path opens for real. calls: (mount, call name, devid)."""
+    a fsid not listed has one device, devid 1 at /dev/sda, with no errors. used: the used bytes of each space slot (data,
+    system, metadata...); reserve: the used bytes of the global reserve's slot, which the kernel gives last, and only
+    where the caller's buffer has room for it (None: no such slot). closed: mounts that do not open (EACCES, as a mode
+    700 directory for a user who is not root). not_btrfs: mounts that open and refuse every call (ENOTTY, another
+    filesystem mounted over it). nodes: {device path: errno its open fails with, 0 for none} (ENOENT: not there; ENXIO: a
+    node with no disk behind it); a device path the kernel lists opens. fails: {call name: errno} that call fails with.
+    Any other path opens for real. calls: (mount, call name, devid)."""
 
-    def __init__(self, mounts, devices=None, used=(GiB,), closed=(), not_btrfs=(), nodes=None, fails=None):
-        self.mounts, self.devices, self.used = dict(mounts), dict(devices or {}), list(used)
+    def __init__(self, mounts, devices=None, used=(GiB,), closed=(), not_btrfs=(), nodes=None, fails=None,
+                 reserve=None):
+        self.mounts, self.devices, self.used, self.reserve = dict(mounts), dict(devices or {}), list(used), reserve
         self.closed, self.not_btrfs = set(closed), set(not_btrfs)
         self.nodes, self.fails = dict(nodes or {}), dict(fails or {})
         self.calls = []
@@ -545,8 +559,14 @@ class FakeKernel:
         return path in self.nodes or any(path == device for fsid in self.mounts.values()
                                          for device, _counters in self._devices(fsid).values())
 
+    def _slots(self):
+        """(flags, total, used) of each slot, as the kernel lists them: the block groups, then the global reserve."""
+        flags = (DATA_RAID1, SYSTEM_RAID1, METADATA_RAID1)
+        slots = [(flags[n % 3], 2 * used, used) for n, used in enumerate(self.used)]
+        return slots + ([] if self.reserve is None else [(GLOBAL_RESERVE, 5 * 1024 ** 2, self.reserve)])
+
     def install(self, monkeypatch, tmp_path):
-        real_open, real_stat = os.open, os.stat
+        real_open, real_realpath = os.open, os.path.realpath
         opened = {}
 
         def fake_open(path, flags, *args, **kwargs):
@@ -563,12 +583,8 @@ class FakeKernel:
                 return real_open(str(tmp_path), os.O_RDONLY)
             return real_open(path, flags, *args, **kwargs)
 
-        def fake_stat(path, *args, **kwargs):
-            if self._is_device(path):
-                if self.nodes.get(path) == errno.ENOENT:
-                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
-                return real_stat(str(tmp_path))
-            return real_stat(path, *args, **kwargs)
+        def realpath(path, *args, **kwargs):
+            return path if self._is_device(path) else real_realpath(path, *args, **kwargs)
 
         def ioctl(fd, request, buf, *args):
             mount, name = opened[fd], IOC_NAMES[request]
@@ -586,16 +602,18 @@ class FakeKernel:
                 buf[16:32] = bytes.fromhex(fsid.replace("-", ""))
             elif name == "SPACE_INFO":
                 slots = int.from_bytes(buf[0:8], sys.byteorder)
-                given = min(slots, len(self.used))
+                kernel = self._slots()
+                given = min(slots, len(kernel))
                 assert len(buf) >= 16 + 24 * given
-                buf[8:16] = _u64(given if slots else len(self.used))
-                for n in range(given):
-                    buf[32 + 24 * n:40 + 24 * n] = _u64(self.used[n])
+                buf[8:16] = _u64(given if slots else len(kernel))
+                for n, (flags, total, used) in enumerate(kernel[:given]):
+                    buf[16 + 24 * n:40 + 24 * n] = _u64(flags) + _u64(total) + _u64(used)
             elif devid not in devices:
                 raise OSError(errno.ENODEV, os.strerror(errno.ENODEV))
             elif name == "DEV_INFO":
                 assert len(buf) == 4096
                 path = devices[devid][0].encode()
+                assert len(path) < 1024  # the kernel's path field is 1024 bytes, ending in a NUL
                 buf[3072:3072 + len(path)] = path
             else:
                 assert len(buf) == 1032 and int.from_bytes(buf[8:16], sys.byteorder) == 5
@@ -606,7 +624,7 @@ class FakeKernel:
                     buf[24 + 8 * n:32 + 8 * n] = _u64(value)
 
         monkeypatch.setattr(statbtrfs.os, "open", fake_open)
-        monkeypatch.setattr(statbtrfs.os, "stat", fake_stat)
+        monkeypatch.setattr(statbtrfs.os.path, "realpath", realpath)
         monkeypatch.setattr(statbtrfs.fcntl, "ioctl", ioctl)
         for name, real in _REAL_KERNEL.items():
             monkeypatch.setattr(statbtrfs, name, real, raising=False)

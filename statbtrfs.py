@@ -323,7 +323,7 @@ class Screen:
 # Prefix each btrfs command with sudo. Set by acquire_root() for the per-command fallback.
 USE_SUDO = os.geteuid() != 0
 # Whether that sudo runs plain (not `sudo -n`) where statbtrfs has no terminal: acquire_root's plain
-# `sudo btrfs scrub status <first btrfs mount>` decides. Library callers that never call it keep plain sudo there.
+# `sudo btrfs filesystem show <first btrfs mount>` decides. Library callers that never call it keep plain sudo there.
 _PLAIN_SUDO_WITHOUT_TERMINAL = True
 MAX_PARALLEL_COMMANDS = 32
 
@@ -364,14 +364,14 @@ def acquire_root(argv):
         # No terminal (cron, ssh without -t, mssh): plain sudo can't ask, and where it wants a password PAM counts each
         # refusal as a failed login (pam_faillock locks the account for it); `sudo -n` counts none, but also refuses a
         # sudo that signs in with no question (an ssh agent, Kerberos) or asks an askpass helper. One plain sudo of
-        # `btrfs scrub status <first btrfs mount>`, a command the first poll makes too (where no pattern leaves that
-        # mount out; where the kernel answers for a filesystem, the only one a read makes), decides: the same sudoers
-        # rule judges it as the rest (a rule that lists btrfs's subcommands refuses `btrfs --version`). Where it runs
-        # (NOPASSWD, a sign-in with no question, an askpass helper), every command runs as plain sudo, as before; where
-        # it can't (one counted failure), as `sudo -n`. With no btrfs mount no command runs: no probe.
+        # `btrfs filesystem show <first btrfs mount>`, a command the first poll makes too (where no pattern leaves that
+        # mount out), decides: the same sudoers rule judges it as the rest (a rule that lists btrfs's subcommands refuses
+        # `btrfs --version`). Where it runs (NOPASSWD, a sign-in with no question, an askpass helper), every command
+        # runs as plain sudo, as before; where it can't (one counted failure), as `sudo -n`. With no btrfs mount no
+        # command runs: no probe.
         mounts = find_btrfs_mounts()
         if mounts:
-            _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, 'btrfs', 'scrub', 'status', mounts[0]],
+            _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, 'btrfs', 'filesystem', 'show', mounts[0]],
                                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
 
 def _stdin_is_terminal():
@@ -411,7 +411,7 @@ def _as_root(command):
     With no terminal plain sudo can't stop at a terminal prompt: it asks an askpass helper if one is set (and waits for
     it), else it fails by itself; `-n` would refuse, before it tries, a sudo that authenticates without a question (a
     PAM ssh agent or Kerberos) or asks the helper. But PAM counts each refusal of plain sudo as a failed login, so
-    there it runs plain only where acquire_root's plain `sudo btrfs scrub status <first btrfs mount>` succeeded
+    there it runs plain only where acquire_root's plain `sudo btrfs filesystem show <first btrfs mount>` succeeded
     (_PLAIN_SUDO_WITHOUT_TERMINAL)."""
     if not USE_SUDO:
         return command
@@ -605,18 +605,20 @@ def read_kernel_devices(fs):
 #   no_counters    the devices kept no counters of (ENODEV, "No such device"), as device stats names them
 #   failed         device stats' own lines for a query that failed otherwise (from the kernel, none: no reading)
 #   counters_only  every device's counters came back, and nothing else
-#   answered       none of it can be sudo's refusal: the kernel's always, the commands' only where both replies are
-#                  btrfs's (command_reading); _unclear asks for a second read only then
+#   answered       none of it can be sudo's refusal: the kernel's always (it is read as root), the commands' only where
+#                  both replies are btrfs's (command_reading); _unclear asks for a second read only then
 #   show_said, stats_said  what the source said, for the note where the filesystem or its counters could not be read
 Reading = namedtuple('Reading', 'shown used paths missing counters no_counters failed counters_only answered '
                                 'show_said stats_said')
 
-# Where a mount of the filesystem opens, a read asks the kernel what `btrfs filesystem show` and `btrfs device stats`
-# print, with the calls those two commands make themselves: no btrfs process that can abort (EL7's btrfs-progs 4.9.1
-# does, in get_fs_info, while devices are added back to back) and no sudo that can refuse. The four answer a user who is
-# not root (measured on EL7's 3.10.0-1160.119.1 and on 6.1). The last scrub's state is only in btrfs-progs' own status
-# file (mode 0600, root), so `btrfs scrub status` stays a command. The numbers are x86's and ARM's encoding; where they
-# fail (another architecture), the commands run.
+# Run as root, where a mount of the filesystem opens, a read asks the kernel what `btrfs filesystem show` and `btrfs
+# device stats` print, with the calls those two commands make themselves: no btrfs process that can abort (EL7's
+# btrfs-progs 4.9.1 does, in get_fs_info, while devices are added back to back). Only as root: show calls a device
+# missing when its node does not open for root (the path the kernel remembers), which a user's open can't tell (EACCES
+# for a node that is there and one with no disk behind it alike), so behind the per-command sudo fallback the commands
+# read as before. The last scrub's state is only in btrfs-progs' own status file (mode 0600, root), so `btrfs scrub
+# status` stays a command. The numbers are x86's and ARM's encoding; where they fail (another architecture), the
+# commands run.
 BTRFS_IOC_DEV_INFO = 0xd000941e       # _IOWR(0x94, 30, 4096 bytes): devid at 0, path at 3072
 BTRFS_IOC_GET_DEV_STATS = 0xc4089434  # _IOWR(0x94, 52, 1032 bytes): devid at 0, nr_items at 8, the counters from 24
 BTRFS_IOC_SPACE_INFO = 0xc0109414     # _IOWR(0x94, 20, 16 bytes): space_slots at 0, total_spaces at 8, then 24 bytes a
@@ -628,11 +630,12 @@ def _u64(buf, at):
 
 def kernel_reading(mount):
     """The Reading of the filesystem mounted at mount from the kernel, or None where it can't be asked: the mount does
-    not open for this user, what opens there is not btrfs, or a call fails other than below. BTRFS_IOC_FS_INFO gives the
-    highest devid; each devid from 0 (a replace's target) to it is asked with BTRFS_IOC_DEV_INFO (ENODEV: no device
-    there; devids are reused, and EL7's device count leaves a sprout's seeds out, so the loop runs to the highest, not
-    to the count) and BTRFS_IOC_GET_DEV_STATS (ENODEV: no counters kept, as EL7 for a sprout's seed); the bytes used are
-    BTRFS_IOC_SPACE_INFO's, summed as show sums them. A device is missing as show tells it (_device_gone)."""
+    not open, what opens there is not btrfs, or a call fails other than below. BTRFS_IOC_FS_INFO gives the highest
+    devid; each devid from 0 (a replace's target) to it is asked with BTRFS_IOC_DEV_INFO (ENODEV: no device there;
+    devids are reused, and EL7's device count leaves a sprout's seeds out, so the loop runs to the highest, not to the
+    count) and BTRFS_IOC_GET_DEV_STATS (ENODEV: no counters kept, as EL7 for a sprout's seed); the bytes used are
+    BTRFS_IOC_SPACE_INFO's, summed as show sums them. A device is missing as show tells it (_device_gone). Run as
+    root: read_kernel_reading asks nothing of it otherwise."""
     try:
         fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
@@ -676,7 +679,10 @@ def kernel_reading(mount):
                    True, None, os.strerror(errno.ENODEV) if no_counters else None)
 
 def read_kernel_reading(fs):
-    """kernel_reading() of the first of fs's mounts that answers, or None."""
+    """kernel_reading() of the first of fs's mounts that answers, or None: also None behind the per-command sudo
+    fallback, where the commands read (see the comment above Reading's calls)."""
+    if USE_SUDO:
+        return None
     for mount in fs['mounts']:
         reading = kernel_reading(mount)
         if reading is not None:
@@ -685,14 +691,15 @@ def read_kernel_reading(fs):
 
 def _space_used(fd):
     """The bytes used of the filesystem open at fd, as `btrfs filesystem show` counts them: the used bytes of every slot
-    BTRFS_IOC_SPACE_INFO gives, asked first for how many there are."""
+    BTRFS_IOC_SPACE_INFO gives, the global reserve's too (btrfs-progs' calc_used_bytes sums all of them; measured with
+    its used bytes at 16 KiB, not 0, in 400 of 400 reads on 6.1), asked first for how many there are."""
     head = bytearray(16)
     fcntl.ioctl(fd, BTRFS_IOC_SPACE_INFO, head)
     slots = _u64(head, 8)
     spaces = bytearray(16 + 24 * slots)
     spaces[0:8] = slots.to_bytes(8, sys.byteorder)
     fcntl.ioctl(fd, BTRFS_IOC_SPACE_INFO, spaces)
-    return sum(_u64(spaces, 32 + 24 * n) for n in range(min(slots, _u64(spaces, 8))))
+    return sum(_u64(spaces, 32 + 24 * n) for n in range(slots))
 
 def _show_size(num_bytes):
     """num_bytes as `btrfs filesystem show` prints FS bytes used (btrfs-progs' pretty_size): whole divisions by 1024,
@@ -704,20 +711,13 @@ def _show_size(num_bytes):
 
 def _device_gone(path):
     """Whether a device is missing as `btrfs filesystem show` tells it: the path the kernel remembers for it (none for a
-    device the filesystem was mounted without) does not open. For a user who may not open it (EACCES, EPERM), whether
-    it is not there; a path under a folder the user can't search counts as there."""
+    device the filesystem was mounted without) does not open."""
     if not path:
         return True
     try:
         os.close(os.open(path, os.O_RDONLY))
-        return False
-    except OSError as e:
-        if e.errno not in (errno.EACCES, errno.EPERM):
-            return True
-    try:
-        os.stat(path)
-    except OSError as e:
-        return e.errno in (errno.ENOENT, errno.ENOTDIR)
+    except OSError:
+        return True
     return False
 
 def _canonical_device(path):
@@ -842,8 +842,9 @@ def _show_answered(show):
     each refusal of sudo can count as a failed login: sudo's refusal; an empty reply (on EL7 at a terminal glibc writes
     its abort to the terminal), which can't be told from it; and btrfs's own "ERROR:" line, which is btrfs's but not a
     shape this rule matches: it recognizes the two above, not btrfs's error texts, which statbtrfs does not control.
-    One with no filesystem in it that is btrfs's is read again once, at discovery and in each read (discover_filesystems
-    and poll_filesystems, which ask show only for a mount, or a filesystem, the kernel can't be asked about)."""
+    One with no filesystem in it that is btrfs's is read again once, at discovery (discover_filesystems, which asks show
+    only for a mount the kernel can't be asked about) and in each read (poll_filesystems: as root only for a filesystem
+    no mount of which the kernel can be asked about; behind the per-command sudo fallback, always)."""
     return not USE_SUDO or _has_filesystem(show) or any(_ABORT_RX.match(line) for line in show)
 
 def format_device_path(device_path, missing):
@@ -892,12 +893,13 @@ def parse_stats_failures(stats):
     return [line for line in stats if _STATS_FAILED_RX.match(line) and not _STATS_ENODEV_RX.match(line)]
 
 def command_reading(show, stats):
-    """The Reading of a filesystem from its `btrfs filesystem show` and `btrfs device stats` replies, where none of its
-    mounts opens for the kernel to be asked. answered: both replies are btrfs's. Behind the per-command sudo fallback a
-    reply with no line of btrfs's can be sudo's refusal, and each refusal can count as a failed login: a show reply is
-    btrfs's with the filesystem in it or EL7's glibc abort line (_show_answered), a device stats reply with a counter,
-    its own line for a failed query or that abort line. Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort
-    can leave glibc's lines only: acquire_root has glibc write them to stderr, into the reply, not to a terminal)."""
+    """The Reading of a filesystem from its `btrfs filesystem show` and `btrfs device stats` replies: behind the
+    per-command sudo fallback every filesystem's, as root the one no mount of which the kernel can be asked about.
+    answered: both replies are btrfs's. Behind the fallback a reply with no line of btrfs's can be sudo's refusal, and
+    each refusal can count as a failed login: a show reply is btrfs's with the filesystem in it or EL7's glibc abort
+    line (_show_answered), a device stats reply with a counter, its own line for a failed query or that abort line.
+    Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only: acquire_root has glibc
+    write them to stderr, into the reply, not to a terminal)."""
     _uuid, used, paths, missing = parse_show_info(show)
     lines = [line for line in stats if line.strip()]
     failed = parse_stats_failures(stats)
@@ -954,15 +956,6 @@ SCRUB_UNKNOWN = {"scrub_status": "unknown", "scrub_time": "N/A", "scrub_rate": "
                  "error_summary": "N/A", "has_errors": False, "no_record": True}
 # A scrub that stopped before covering the filesystem: cancelled (aborted) or its process killed (interrupted).
 SCRUB_INCOMPLETE = ("aborted", "interrupted")
-
-def _scrub_answered(reply):
-    """Whether a `btrfs scrub status` reply is btrfs's, so that asking for it again can't be refused (reread_unclear,
-    _unclear): run as root, any reply; behind the per-command sudo fallback, one with a line btrfs wrote (its first line,
-    its WARNING, EL7's glibc abort line), as a reply with none can be sudo's refusal, and each refusal can count as a
-    failed login (_show_answered's rule). On EL7 at a terminal an abort leaves the reply empty (glibc writes to the
-    terminal): not asked again either."""
-    return not USE_SUDO or any(line.startswith(_SCRUB_REPLY_STARTS) or _SCRUB_READ_FAILED_RX.match(line)
-                               or _ABORT_RX.match(line) for line in reply)
 
 # Sizes as btrfs-progs prints them (pretty_size: two decimals, binary units), e.g. "5.87GiB", "0.00B".
 _SIZE_UNITS = ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
@@ -1054,7 +1047,6 @@ def parse_scrub_status(lines):
     if (any(_SCRUB_READ_FAILED_RX.match(line) for line in lines)
             or scrub_data["scrub_status"] == "Never" and not any(line.startswith(_SCRUB_REPLY_STARTS) for line in lines)):
         scrub_data.update(SCRUB_UNKNOWN)
-    scrub_data["answered"] = _scrub_answered(lines)  # reread_unclear asks it again only then
     scrub_data["incomplete"] = scrub_data["scrub_status"] in SCRUB_INCOMPLETE
     if scrub_data["incomplete"] and not scrub_data["has_errors"]:
         # No errors in what it covered, but it did not cover everything: not OK.
@@ -1137,8 +1129,9 @@ def poll_filesystems(filesystems):
     run of the command, so the next run is mostly past it: asked again at once, 624 of 624 "No such device" replies were
     whole on kernel 6.1, and 154 of 167 `filesystem show` aborts of btrfs-progs 4.9.1 on EL7 (as root; the other 13
     aborted again, and are counted); a reading from the kernel needed it in 5 of 25,538 runs on EL7 and 5 of 9,740 on
-    6.1. EL7's count (kernel_devices(), not flagged) has a device before its list does: there the second reading waits
-    KERNEL_SETTLE_SECONDS first. A state that stays reads the same twice; a healthy filesystem is read once."""
+    6.1 (the 0.53 design check's loops). EL7's count (kernel_devices(), not flagged) has a device before its list does:
+    there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays reads the same twice; a healthy
+    filesystem is read once."""
     polled = poll_once(filesystems)
     again = [i for i, entry in enumerate(polled) if _unclear(entry)]
     if again:
@@ -1154,14 +1147,14 @@ def poll_filesystems(filesystems):
 KERNEL_SETTLE_SECONDS = 0.5
 
 def _unclear(entry):
-    """Whether a poll_once() entry may be read again: its reading says a device is missing (it or the kernel's count),
-    has no filesystem in it, or not every device's counters only; and every command reply the second read would ask
-    again is btrfs's: behind the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal, and
-    each refusal can count as a failed login, so with such a reply nothing is asked again, whatever the other replies
-    or the kernel say. A reading from the kernel needs no command (Reading.answered); one from the commands, both its
-    replies btrfs's; and the scrub status reply, which the second read asks again too (_scrub_answered)."""
-    _fs, reading, scrub, _forced, kernel = entry
-    return bool(reading.answered and _scrub_answered(scrub) and (
+    """Whether a poll_once() entry may be read again: its reading says a device is missing (or the kernel's count does),
+    has no filesystem in it, or not every device's counters only; and the reading is btrfs's (Reading.answered). Behind
+    the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal, and each refusal can count as a
+    failed login, as a second read runs every command again: with such a reply nothing is asked again, whatever the
+    other reply or the kernel says. Run as root, every reply is btrfs's, and a reading from the kernel needs no
+    command."""
+    _fs, reading, _scrub, _forced, kernel = entry
+    return bool(reading.answered and (
         not reading.shown or reading.missing or (kernel is not None and kernel[0]) or not reading.counters_only))
 
 def _kernel_counts_more(entry):
@@ -1171,11 +1164,12 @@ def _kernel_counts_more(entry):
     return kernel is not None and not kernel[2] and kernel[0] > entry[1].missing
 
 def poll_once(filesystems):
-    """[(fs, reading, scrub_status, forced, kernel)] for every filesystem. reading: a Reading from the kernel where a
-    mount of the filesystem answers (read_kernel_reading: no btrfs command), else from `btrfs filesystem show` and
-    `btrfs device stats` of its first mount (command_reading). `btrfs scrub status` runs for every filesystem; the
-    commands run in one parallel batch. forced: whether btrfs forced it read-only after an error (None: mountinfo could
-    not be read; UNTOLD: it looks so in mountinfo and the check could not confirm it). kernel: read_kernel_devices()."""
+    """[(fs, reading, scrub_status, forced, kernel)] for every filesystem. reading: a Reading from the kernel where
+    statbtrfs runs as root and a mount of the filesystem answers (read_kernel_reading: no btrfs command for it), else
+    from `btrfs filesystem show` and `btrfs device stats` of its first mount (command_reading). `btrfs scrub status` runs
+    for every filesystem; the commands run in one parallel batch. forced: whether btrfs forced it read-only after an
+    error (None: mountinfo could not be read; UNTOLD: it looks so in mountinfo and the check could not confirm it).
+    kernel: read_kernel_devices()."""
     readings = [read_kernel_reading(fs) for fs in filesystems]
     commands = []
     for fs, reading in zip(filesystems, readings):
@@ -1414,11 +1408,9 @@ REREAD_COUNT = 3
 REREAD_SECONDS = 0.5
 
 def reread_unclear(filesystems, status, unclear=("unknown", "interrupted")):
-    """status, read again while any scrub reading is one of unclear and its reply btrfs's (up to REREAD_COUNT times).
-    Behind the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal: it does not ask for a
-    read again (parse_scrub_status's "answered")."""
+    """status, read again while any scrub reading is one of unclear (up to REREAD_COUNT times)."""
     for _ in range(REREAD_COUNT):
-        if not any(scrub["scrub_status"] in unclear and scrub["answered"] for scrub in status.scrubs.values()):
+        if not any(scrub["scrub_status"] in unclear for scrub in status.scrubs.values()):
             break
         time.sleep(REREAD_SECONDS)
         status = build_status(poll_filesystems(filesystems))

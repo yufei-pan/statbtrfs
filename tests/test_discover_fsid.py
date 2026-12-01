@@ -3,26 +3,50 @@
 refused, and `btrfs filesystem show` only for a mount the kernel can't be asked about (it does not open for this user,
 or what opens there is not btrfs).
 
-The kernel is faked at the calls statbtrfs makes (os.open of the mount, the ioctl; fakes.FakeKernel), with the real
-kernel_fs_info() and kernel_reading() put back where conftest replaces them."""
+The kernel is faked at the two calls statbtrfs makes (os.open of the mount, the ioctl), with the real kernel_fs_info()
+put back where conftest replaces it."""
+import errno
+import os
+
 import pytest
 
 import statbtrfs
 import test_cli  # at collection, so that its copy of the real btrfs_not_found is taken before conftest replaces it
-from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SUBVOL_SHOWS, FakeKernel, install_command_map,
-                   install_mounts, make_show, make_stats, uuid_for)
+from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SUBVOL_SHOWS, install_command_map, install_mounts,
+                   make_show, make_stats, uuid_for)
 from test_filesystems import ALL, GROUPED, Replies
 from test_second_read import REFUSED, SHOW_ABORT_REAL
 
+real_kernel_fs_info = getattr(statbtrfs, "kernel_fs_info", None)  # conftest replaces it for the other tests
 FSIDS = {"/": uuid_for(1), "/home": uuid_for(1), "/var/log": uuid_for(1), "/mnt/pool": uuid_for(2)}
 
 
 def _kernel(monkeypatch, tmp_path, fsids, closed=(), not_btrfs=()):
-    """The kernel answers BTRFS_IOC_FS_INFO with fsids[mount] for each mount of fsids, and a read's other three calls
-    for one device, /dev/sda, with no errors and 1 GiB used (fakes.FakeKernel); a mount of closed does not open (EACCES,
-    as a mode 700 directory for a user who is not root); one of not_btrfs opens and refuses the ioctl (ENOTTY, another
-    filesystem mounted over it). Any other path opens for real."""
-    FakeKernel(fsids, closed=closed, not_btrfs=not_btrfs).install(monkeypatch, tmp_path)
+    """The kernel answers BTRFS_IOC_FS_INFO with fsids[mount] for each mount of fsids; a mount of closed does not open
+    (EACCES, as a mode 700 directory for a user who is not root); one of not_btrfs opens and refuses the ioctl (ENOTTY,
+    another filesystem mounted over it). Any other path opens for real."""
+    real_open = os.open
+    opened = {}
+
+    def fake_open(path, flags, *args, **kwargs):
+        if path in closed:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+        if path in fsids or path in not_btrfs:
+            fd = real_open(str(tmp_path), flags)
+            opened[fd] = path
+            return fd
+        return real_open(path, flags, *args, **kwargs)
+
+    def ioctl(fd, request, buf):
+        assert request == statbtrfs.BTRFS_IOC_FS_INFO and len(buf) == 1024
+        if opened[fd] in not_btrfs:
+            raise OSError(errno.ENOTTY, os.strerror(errno.ENOTTY))
+        buf[8:16] = (1).to_bytes(8, statbtrfs.sys.byteorder)
+        buf[16:32] = bytes.fromhex(fsids[opened[fd]].replace("-", ""))
+
+    monkeypatch.setattr(statbtrfs.os, "open", fake_open)
+    monkeypatch.setattr(statbtrfs.fcntl, "ioctl", ioctl)
+    monkeypatch.setattr(statbtrfs, "kernel_fs_info", real_kernel_fs_info, raising=False)
 
 
 def _discover(monkeypatch, shows, sudo=False, mounts=ALL):
@@ -116,9 +140,8 @@ def test_discovery_asks_no_show_of_mounts_the_kernel_answers_for_so_the_filesyst
     code, rows, _started, out, calls = _main(monkeypatch, capsys, tmp_path, [], B_NEVER_SHOWN[sudo],
                                              {m: [SCRUB_FINISHED_OK] for m in ("/mnt/a", "/mnt/b", "/mnt/c")}, sudo)
     assert (code, [row[0] for row in rows]) == (statbtrfs.EXIT_OK, ["/mnt/a, /mnt/b, /mnt/c"]), out
-    # The run's only command is the poll's `btrfs scrub status` of the filesystem's first mount (0.53: the kernel gives
-    # the rest).
-    assert [[c[-1] for c in commands] for _kind, commands in calls] == [["/mnt/a"]]
+    # The run's only commands are the poll's three, of the filesystem's first mount.
+    assert [[c[-1] for c in commands] for _kind, commands in calls] == [["/mnt/a"] * 3]
 
 
 @pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
@@ -135,15 +158,13 @@ def test_discovery_asks_no_show_of_mounts_the_kernel_answers_for_so_one_scrub_of
 def test_where_sudo_refuses_the_poll_of_mounts_the_kernel_grouped_one_note_names_all_of_them(monkeypatch, capsys,
                                                                                             tmp_path):
     # 0.51's refused shows at discovery made each mount a filesystem of its own: a note a mount (and, with -s, a scrub
-    # start a mount). Now the kernel groups them, and the one poll (of the first mount) is what sudo refuses: since
-    # 0.53 only its `btrfs scrub status`, as the kernel gives the devices and counters, so the row is shown.
+    # start a mount). Now the kernel groups them, and the one poll (of the first mount) is what sudo refuses.
     mounts = ("/mnt/a", "/mnt/b", "/mnt/c")
     code, rows, _started, out, _calls = _main(monkeypatch, capsys, tmp_path, [], {m: [REFUSED] for m in mounts},
                                               {m: [REFUSED] for m in mounts}, sudo=True)
-    assert (code, [row[:3] + row[8:9] for row in rows]) == (
-        statbtrfs.EXIT_FAILURE, [["/mnt/a, /mnt/b, /mnt/c", "/dev/sda", "1.00GiB", "unknown"]])
-    assert [line for line in out if "Could not" in line] == [
-        "Could not read the scrub status of /mnt/a, /mnt/b, /mnt/c: sudo: a password is required."]
+    assert (code, rows) == (statbtrfs.EXIT_FAILURE, [])
+    assert [line for line in out if "Could not fetch" in line] == [
+        "Could not fetch complete info for /mnt/a, /mnt/b, /mnt/c: sudo: a password is required. Skipping..."]
 
 
 @pytest.mark.parametrize("closed", [False, True], ids=["answered", "closed"])
