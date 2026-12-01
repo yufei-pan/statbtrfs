@@ -949,7 +949,8 @@ _OLD_SCRUB_COUNT_RX = re.compile(r'(\w+) errors: (\d+)')
 
 _SCRUB_REPLY_STARTS = ("scrub status for", "UUID:")
 # btrfs-progs 4.9.1 and current print these on stderr when the status file can't be opened (another reader holds
-# its lock: rc 1, no reply) or read (at the very end of a `-B` scrub: rc 0, and a reply that says nothing).
+# its lock: rc 1, no status, only this line) or read (at the very end of a `-B` scrub: rc 0, and a reply that says
+# nothing).
 _SCRUB_READ_FAILED_RX = re.compile(r'WARNING: failed to (?:open status file|read status)\b')
 # What a failed status read shows: nothing in it can be trusted.
 SCRUB_UNKNOWN = {"scrub_status": "unknown", "scrub_time": "N/A", "scrub_rate": "N/A", "scrubbed_data": "N/A",
@@ -1121,11 +1122,12 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
 
 def poll_filesystems(filesystems):
     """poll_once(), with each filesystem whose reading says a device is missing, has no filesystem in it (a `btrfs
-    filesystem show` reply), or not every device's counters only, polled again once (one batch for all of them), and the
-    second reading kept (see _unclear). While a device is added, removed or replaced, the kernel and btrfs's own
-    commands answer for a moment as if a device were gone: the kernel lists a device it has not opened yet, `filesystem
-    show` marks one MISSING, `device stats` answers "No such device" (btrfs-progs 6 then stops), btrfs-progs 4.9.1
-    aborts (in `device stats` and in `filesystem show`, under back-to-back device adds on EL7). Each moment is inside one
+    filesystem show` reply), or not every device's counters only, or whose kernel count (kernel_devices()) says a
+    device is not open, polled again once (one batch for all of them), and the second reading kept (see _unclear).
+    While a device is added, removed or replaced, the kernel and btrfs's own commands answer for a moment as if a
+    device were gone: the kernel lists a device it has not opened yet, `filesystem show` marks one MISSING, `device
+    stats` answers "No such device" (btrfs-progs 6 then stops), btrfs-progs 4.9.1 aborts (in `device stats` and in
+    `filesystem show`, under back-to-back device adds on EL7). Each moment is inside one
     run of the command, so the next run is mostly past it: asked again at once, 624 of 624 "No such device" replies were
     whole on kernel 6.1, and 154 of 167 `filesystem show` aborts of btrfs-progs 4.9.1 on EL7 (as root; the other 13
     aborted again, and are counted); a reading from the kernel needed it in 5 of 25,538 runs on EL7 and 5 of 9,740 on
@@ -1148,11 +1150,12 @@ KERNEL_SETTLE_SECONDS = 0.5
 
 def _unclear(entry):
     """Whether a poll_once() entry may be read again: its reading says a device is missing (or the kernel's count does),
-    has no filesystem in it, or not every device's counters only; and the reading is btrfs's (Reading.answered). Behind
-    the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal, and each refusal can count as a
-    failed login, as a second read runs every command again: with such a reply nothing is asked again, whatever the
-    other reply or the kernel says. Run as root, every reply is btrfs's, and a reading from the kernel needs no
-    command."""
+    has no filesystem in it, or not every device's counters only; and the reading is not one sudo may have refused
+    (Reading.answered: a kernel reading always, as it is read as root; a command reading where both replies are
+    btrfs's). Behind the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal, and each
+    refusal can count as a failed login, as a second read runs every command again: with such a reply nothing is asked
+    again, whatever the other reply or the kernel says. Run as root, every reply is btrfs's, and a reading from the
+    kernel needs no command."""
     _fs, reading, _scrub, _forced, kernel = entry
     return bool(reading.answered and (
         not reading.shown or reading.missing or (kernel is not None and kernel[0]) or not reading.counters_only))

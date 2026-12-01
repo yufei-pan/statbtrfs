@@ -46,13 +46,18 @@ Known limitations (see docs/limitations.md):
     running statbtrfs as root, avoids it.
 
 Upgrading to 0.53 from 0.52:
+  - 0.52 was not released on its own: 0.53 also brings its changes (the next section).
   - Run as root (or by statbtrfs itself under sudo), a read takes a filesystem's devices, missing devices, error
-    counters and bytes used from the kernel, with the calls `btrfs filesystem show` and `btrfs device stats` make
-    themselves (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO). A read's only btrfs command is `btrfs
+    counters and bytes used from the kernel, with calls that `btrfs filesystem show` and `btrfs device stats` make
+    themselves too (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO). A read's only btrfs command is `btrfs
     scrub status` (0.52: three), so btrfs-progs 4.9.1's aborts (EL7, devices added back to back) no longer reach
-    the devices and counters. The table is the same. A filesystem the kernel can't be asked about (every mount of
-    it has another filesystem mounted over it, or the ioctl numbers differ on this architecture) is read through
-    show and device stats, as before.
+    the devices and counters. The table is the same. A filesystem is read through show and device stats, as
+    before, when none of its mounts can be asked: every mount of it has another filesystem mounted over it, a
+    kernel call fails (not ENODEV from the device and counter calls: "no such device", "no counters kept"), or the
+    ioctl numbers differ on this architecture.
+  - As root, where no device of a filesystem kept counters, "Could not read the device stats of <mount>" ends with
+    the kernel's "No such device", where 0.52 quoted btrfs's line, which names the device (the "error counters N/A
+    for <device>" note beside it does too).
   - Behind the per-command sudo fallback nothing changes: a read runs the same three commands as in 0.52, and the
     one plain sudo that decides, with no terminal, is still `btrfs filesystem show <first btrfs mount>`.
 
