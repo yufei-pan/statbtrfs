@@ -1,3 +1,12 @@
+import errno
+import os
+import sys
+
+import statbtrfs
+
+# The real kernel calls, taken before conftest replaces them for each test (FakeKernel puts them back).
+_REAL_KERNEL = {name: getattr(statbtrfs, name, None) for name in ("kernel_fs_info", "kernel_reading")}
+
 # /proc/self/mounts lines
 MOUNT_LINES_MULTI = [
     "/dev/sda1 /mnt/a btrfs rw,relatime 0 0",
@@ -496,4 +505,109 @@ class FakeBtrfs:
         monkeypatch.setattr(module.time, "time", self.time)
         monkeypatch.setattr(module.time, "sleep", self.sleep)
         monkeypatch.setattr(module.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+        return self
+
+
+# The kernel's btrfs calls by their numbers (x86 and ARM), so that the fake answers each by its own.
+IOC_NAMES = {0x8400941f: "FS_INFO", 0xd000941e: "DEV_INFO", 0xc4089434: "GET_DEV_STATS", 0xc0109414: "SPACE_INFO"}
+IOC = {name: request for request, name in IOC_NAMES.items()}
+GiB = 1024 ** 3
+NO_ERRORS = (0, 0, 0, 0, 0)
+
+
+def _u64(value):
+    return value.to_bytes(8, sys.byteorder)
+
+
+class FakeKernel:
+    """The kernel as statbtrfs asks it, faked at the calls it makes: os.open of a mount or of a device path, os.stat of
+    a device path, and fcntl.ioctl on an open mount (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO). The real
+    kernel_fs_info and kernel_reading are put back (conftest replaces them); kernel_devices stays as the test sets it.
+
+    mounts: {mount: fsid}. devices: {fsid: {devid: (path, counters)}}, counters the five numbers in the kernel's order
+    (write, read, flush, corruption, generation), or the errno the counters call fails with (errno.ENODEV: none kept);
+    a fsid not listed has one device, devid 1 at /dev/sda, with no errors. used: the used bytes of each space slot.
+    closed: mounts that do not open (EACCES, as a mode 700 directory for a user who is not root). not_btrfs: mounts that
+    open and refuse every call (ENOTTY, another filesystem mounted over it). nodes: {device path: errno its open fails
+    with, 0 for none} (ENOENT: not there; EACCES: there, closed to the user); a device path the kernel lists opens.
+    fails: {call name: errno} that call fails with. Any other path opens for real. calls: (mount, call name, devid)."""
+
+    def __init__(self, mounts, devices=None, used=(GiB,), closed=(), not_btrfs=(), nodes=None, fails=None):
+        self.mounts, self.devices, self.used = dict(mounts), dict(devices or {}), list(used)
+        self.closed, self.not_btrfs = set(closed), set(not_btrfs)
+        self.nodes, self.fails = dict(nodes or {}), dict(fails or {})
+        self.calls = []
+
+    def _devices(self, fsid):
+        return self.devices.get(fsid, {1: ("/dev/sda", NO_ERRORS)})
+
+    def _is_device(self, path):
+        return path in self.nodes or any(path == device for fsid in self.mounts.values()
+                                         for device, _counters in self._devices(fsid).values())
+
+    def install(self, monkeypatch, tmp_path):
+        real_open, real_stat = os.open, os.stat
+        opened = {}
+
+        def fake_open(path, flags, *args, **kwargs):
+            if path in self.closed:
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+            if path in self.mounts or path in self.not_btrfs:
+                fd = real_open(str(tmp_path), os.O_RDONLY | os.O_DIRECTORY)
+                opened[fd] = path
+                return fd
+            if self._is_device(path):
+                error = self.nodes.get(path, 0)
+                if error:
+                    raise OSError(error, os.strerror(error), path)
+                return real_open(str(tmp_path), os.O_RDONLY)
+            return real_open(path, flags, *args, **kwargs)
+
+        def fake_stat(path, *args, **kwargs):
+            if self._is_device(path):
+                if self.nodes.get(path) == errno.ENOENT:
+                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+                return real_stat(str(tmp_path))
+            return real_stat(path, *args, **kwargs)
+
+        def ioctl(fd, request, buf, *args):
+            mount, name = opened[fd], IOC_NAMES[request]
+            devid = int.from_bytes(buf[0:8], sys.byteorder) if name in ("DEV_INFO", "GET_DEV_STATS") else None
+            self.calls.append((mount, name, devid))
+            if mount in self.not_btrfs:
+                raise OSError(errno.ENOTTY, os.strerror(errno.ENOTTY))
+            if name in self.fails:
+                raise OSError(self.fails[name], os.strerror(self.fails[name]))
+            fsid = self.mounts[mount]
+            devices = self._devices(fsid)
+            if name == "FS_INFO":
+                assert len(buf) == 1024
+                buf[0:8], buf[8:16] = _u64(max(devices)), _u64(len(devices))
+                buf[16:32] = bytes.fromhex(fsid.replace("-", ""))
+            elif name == "SPACE_INFO":
+                slots = int.from_bytes(buf[0:8], sys.byteorder)
+                given = min(slots, len(self.used))
+                assert len(buf) >= 16 + 24 * given
+                buf[8:16] = _u64(given if slots else len(self.used))
+                for n in range(given):
+                    buf[32 + 24 * n:40 + 24 * n] = _u64(self.used[n])
+            elif devid not in devices:
+                raise OSError(errno.ENODEV, os.strerror(errno.ENODEV))
+            elif name == "DEV_INFO":
+                assert len(buf) == 4096
+                path = devices[devid][0].encode()
+                buf[3072:3072 + len(path)] = path
+            else:
+                assert len(buf) == 1032 and int.from_bytes(buf[8:16], sys.byteorder) == 5
+                counters = devices[devid][1]
+                if isinstance(counters, int):
+                    raise OSError(counters, os.strerror(counters))
+                for n, value in enumerate(counters):
+                    buf[24 + 8 * n:32 + 8 * n] = _u64(value)
+
+        monkeypatch.setattr(statbtrfs.os, "open", fake_open)
+        monkeypatch.setattr(statbtrfs.os, "stat", fake_stat)
+        monkeypatch.setattr(statbtrfs.fcntl, "ioctl", ioctl)
+        for name, real in _REAL_KERNEL.items():
+            monkeypatch.setattr(statbtrfs, name, real, raising=False)
         return self

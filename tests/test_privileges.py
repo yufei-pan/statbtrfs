@@ -134,7 +134,7 @@ def test_acquire_root_with_no_stdin_is_not_a_terminal_input(monkeypatch, non_roo
 
 def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, terminal):
     # e.g. sudoers allows only /usr/bin/btrfs: re-running the script is refused. With no terminal a plain
-    # `sudo btrfs filesystem show <first mount>` follows, refused too here (a password sudo with nobody to ask), so the
+    # `sudo btrfs scrub status <first mount>` follows, refused too here (a password sudo with nobody to ask), so the
     # commands run as `sudo -n` there as well.
     checks = _sudo_list_returns(monkeypatch, 1)
     monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
@@ -142,7 +142,7 @@ def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, term
     statbtrfs.acquire_root([])
     assert non_root == []
     assert statbtrfs.USE_SUDO is True
-    assert checks[1:] == ([] if terminal else [["/usr/bin/sudo", "btrfs", "filesystem", "show", "/mnt/a"]])
+    assert checks[1:] == ([] if terminal else [["/usr/bin/sudo", "btrfs", "scrub", "status", "/mnt/a"]])
     seen = []
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", _fake_run_command(seen, stdout=["out"], stderr=["err"]))
     assert statbtrfs.execute_command(["btrfs", "scrub", "status", "/mnt/a"]) == ["out", "err"]
@@ -151,7 +151,7 @@ def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, term
 
 @pytest.mark.parametrize("runs, prefix", [(0, ["sudo"]), (1, ["sudo", "-n"])], ids=["signs-in", "cannot"])
 def test_with_no_terminal_one_plain_sudo_decides_how_the_commands_run(monkeypatch, non_root, runs, prefix):
-    # cron, `ssh host statbtrfs`, mssh, and sudo may not run statbtrfs: one plain `sudo btrfs filesystem show <first
+    # cron, `ssh host statbtrfs`, mssh, and sudo may not run statbtrfs: one plain `sudo btrfs scrub status <first
     # mount>`, an extra run of the command the run makes first (a rule that lists btrfs's subcommands refuses
     # `btrfs --version`).
     # Where it runs (NOPASSWD, a sign-in with no question or through an askpass helper), each command runs as plain
@@ -172,7 +172,7 @@ def test_with_no_terminal_one_plain_sudo_decides_how_the_commands_run(monkeypatc
     monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
     statbtrfs.acquire_root(["-s"])
     assert checks[0][:3] == ["/usr/bin/sudo", "-n", "-l"]
-    assert checks[1:] == [["/usr/bin/sudo", "btrfs", "filesystem", "show", "/mnt/a"]]
+    assert checks[1:] == [["/usr/bin/sudo", "btrfs", "scrub", "status", "/mnt/a"]]
     seen = []
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", _fake_run_command(seen))
     statbtrfs.execute_command(["btrfs", "device", "stats", "/mnt/a"])
