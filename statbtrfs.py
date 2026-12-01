@@ -1042,8 +1042,8 @@ def parse_scrub_status(lines):
                 scrub_data["error_summary"] = f"{RED}{summarize_scrub_errors(summary, lines[index + 1:])}{RESET}"
                 scrub_data["has_errors"] = True
 
-    # A reader that lost the status file's lock to another reader gets no reply at all, and one whose read failed
-    # part way gets a reply that reads like a filesystem never scrubbed: neither tells anything.
+    # A reader that lost the status file's lock to another reader gets no status, only btrfs's WARNING line (rc 1), and
+    # one whose read failed part way gets a reply that reads like a filesystem never scrubbed: neither tells anything.
     if (any(_SCRUB_READ_FAILED_RX.match(line) for line in lines)
             or scrub_data["scrub_status"] == "Never" and not any(line.startswith(_SCRUB_REPLY_STARTS) for line in lines)):
         scrub_data.update(SCRUB_UNKNOWN)
@@ -1130,8 +1130,8 @@ def poll_filesystems(filesystems):
     whole on kernel 6.1, and 154 of 167 `filesystem show` aborts of btrfs-progs 4.9.1 on EL7 (as root; the other 13
     aborted again, and are counted); a reading from the kernel needed it in 5 of 25,538 runs on EL7 and 5 of 9,740 on
     6.1 (the 0.53 design check's loops). EL7's count (kernel_devices(), not flagged) has a device before its list does:
-    there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays reads the same twice; a healthy
-    filesystem is read once."""
+    there the second reading waits KERNEL_SETTLE_SECONDS first. A state that stays reads the same twice (an EL7
+    sprout's seed keeps no counters for good: each of its reads is two); a healthy filesystem is read once."""
     polled = poll_once(filesystems)
     again = [i for i, entry in enumerate(polled) if _unclear(entry)]
     if again:
@@ -1217,8 +1217,8 @@ def build_status(polled):
     (polled's last element, read_kernel_devices()) says, whichever says more. A device kept no counters of (ENODEV,
     "No such device") has none to show: a note, not a failed read; a device stats query that failed otherwise is a
     failed read. When no device has counters, no counter was read at all: a failed read, exit 2 (a row of N/A and what
-    was said as the reason), as in 0.46; where every device is also missing, the missing count is a problem and the
-    exit code is 1 (exit_code), with its row."""
+    was said as the reason), as in 0.46; but a missing device is a problem too, and exit_code puts a problem before a
+    failure: exit 1, with its row."""
     rows, running, notes = [], [], []
     scrubs = {}
     problems, failures = [], []
@@ -1399,11 +1399,11 @@ def describe_scrub(scrub_data):
 SCRUB_HOLD_SECONDS = 10
 
 # A one-shot read can land on a reading that tells nothing: `unknown` (another reader holds btrfs scrub status's
-# lock on the status file, flock LOCK_EX|LOCK_NB, so the loser gets no reply) or `interrupted` (printed for about
-# a millisecond as a scrub ends). Both measured on EL7 (btrfs-progs 4.9.1): a collision in 3.7-4% of pairs of
-# statbtrfs runs started together, a lone `interrupted` once in ~20,000 reads. Both last about 1 ms, so the next read is
-# clean; three reads cap the cost of a real failure (an unreadable status, a scrub that stays interrupted) at
-# 1.5 s per run.
+# lock on the status file, flock LOCK_EX|LOCK_NB, so the loser gets no status, only btrfs's WARNING line) or
+# `interrupted` (printed for about a millisecond as a scrub ends). Both measured on EL7 (btrfs-progs 4.9.1): a
+# collision in 3.7-4% of pairs of statbtrfs runs started together, a lone `interrupted` once in ~20,000 reads. Both last
+# about 1 ms, so the next read is clean; three reads cap the cost of a real failure (an unreadable status, a scrub that
+# stays interrupted) at 1.5 s per run.
 REREAD_COUNT = 3
 REREAD_SECONDS = 0.5
 
