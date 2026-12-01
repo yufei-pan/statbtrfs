@@ -48,11 +48,12 @@ Known limitations (see docs/limitations.md):
 Upgrading to 0.52 from 0.51:
   - The mounts are grouped by filesystem at the start by the kernel's own filesystem id (BTRFS_IOC_FS_INFO, which
     answers a user who is not root), not by `btrfs filesystem show`: a run makes one btrfs command fewer for each
-    btrfs mount statbtrfs can open (behind the per-command sudo fallback, one sudo fewer). Only a mount it cannot
-    open (behind the fallback, a mount point closed to the user) is still asked through show, read as in 0.51, so a
-    show that aborts at the start (EL7, devices added back to back) can split off only that mount as a filesystem of
-    its own for the run.
-  - With btrfs missing from PATH, "btrfs not found on PATH" is said before any command runs.
+    btrfs mount the kernel answers for (behind the per-command sudo fallback, one sudo fewer). Only a mount the
+    kernel cannot be asked about (closed to the user, or one that opens and is not btrfs, such as another filesystem
+    mounted over it) is still asked through show, read as in 0.51, so a show that aborts at the start (EL7, devices
+    added back to back) can split off only that mount as a filesystem of its own for the run.
+  - As root, with btrfs missing from PATH, "btrfs not found on PATH" is said before any command runs (behind the
+    per-command sudo fallback, sudo's PATH decides, as before).
   - Where sudo refuses every btrfs command, "Could not fetch complete info" comes once for each filesystem, naming all
     its mounts, where 0.51 gave one note (and with -s one scrub start) for each mount.
 
