@@ -35,15 +35,31 @@ read-only, no root); 130 interrupted; 141 the reader of stdout went away (| head
 
 Known limitations (see docs/limitations.md):
   - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs missing from sudo's PATH shows as
-    "Could not fetch complete info for <mount>: sudo: a password is required" rather than "btrfs not found".
+    "Could not read the scrub status of <mount>: sudo: a password is required" ("Could not fetch complete info" where
+    no mount of the filesystem opens for the user) rather than "btrfs not found".
   - On a terminal, the status and cancel commands and the scrub start run through `sudo -n`, so a sudo that signs
-    in with no question (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch
-    complete info", "Could not start scrub".
+    in with no question (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not read
+    the scrub status" ("Could not fetch complete info" where no mount of the filesystem opens), "Could not start
+    scrub".
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
   - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
     running statbtrfs as root, avoids it.
+
+Upgrading to 0.53 from 0.52:
+  - Where a mount of a filesystem opens (as root, always), a read takes its devices, missing devices, error
+    counters and bytes used from the kernel, with the calls `btrfs filesystem show` and `btrfs device stats` make
+    themselves (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO, which answer a user who is not root). Its
+    only btrfs command is `btrfs scrub status` (0.52: three), so btrfs-progs 4.9.1's aborts (EL7, devices added back
+    to back) no longer reach the devices and counters. The table is the same. A filesystem none of whose mounts
+    opens for the user is read through show and device stats, as before.
+  - Where sudo refuses (behind the per-command sudo fallback), such a filesystem's row is shown, its scrub status
+    unknown: "Could not read the scrub status of <mount>: <what sudo said>.", exit 2, where 0.52 said "Could not
+    fetch complete info for <mount>" with no row (exit 2 too). A scrub status reply with no line btrfs wrote (it can
+    be sudo's refusal) is not read again there.
+  - With no terminal, the one plain sudo that decides whether the run's commands get `-n` is `sudo btrfs scrub
+    status <first btrfs mount>` (0.52: `sudo btrfs filesystem show <first btrfs mount>`).
 
 Upgrading to 0.52 from 0.51:
   - The mounts are grouped by filesystem at the start by the kernel's own filesystem id (BTRFS_IOC_FS_INFO, which

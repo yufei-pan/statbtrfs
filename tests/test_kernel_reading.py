@@ -264,12 +264,12 @@ def test_with_no_device_kept_counters_of_no_counter_was_read(monkeypatch, capsys
 
 @pytest.mark.parametrize("used, cell", [((GiB,), "1.00GiB"), ((0,), "0.00B"), ((512,), "512.00B"),
                                         ((1024, 512), "1.50KiB"), ((3 * GiB, 99 * 1024 ** 2, 16384), "3.10GiB"),
-                                        ((3151432130,), "2.93GiB")],
+                                        ((3006 * 1024 ** 2 - 1,), "2.93GiB")],
                          ids=["one-slot", "zero", "bytes", "two-slots", "three-slots", "rounded-as-btrfs-progs"])
 def test_the_bytes_used_are_the_sum_of_the_kernels_slots_printed_as_show_prints_them(monkeypatch, capsys, tmp_path,
                                                                                     used, cell):
-    # btrfs-progs' pretty_size divides by 1024 in whole numbers before the last division: 3151432130 bytes print as
-    # 2.93GiB (2.935 exactly, which format_size would round to 2.94).
+    # btrfs-progs' pretty_size divides by 1024 in whole numbers before the last division: a byte under 3006 MiB prints
+    # as 2.93GiB (3005 whole MiB over 1024), where the exact 2.9355 would round to 2.94.
     run = _run(monkeypatch, capsys, tmp_path, FakeKernel({"/mnt/a": FSID}, {FSID: RAID1}, used=used))
     assert run.rows[0][2] == cell
 
