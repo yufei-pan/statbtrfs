@@ -12,8 +12,8 @@ import pytest
 
 import statbtrfs
 import test_cli  # at collection, so that its copy of the real btrfs_not_found is taken before conftest replaces it
-from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SUBVOL_SHOWS, CommandMap, install_command_map,
-                   install_mounts, make_show, make_stats, uuid_for)
+from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SUBVOL_SHOWS, install_command_map, install_mounts,
+                   make_show, make_stats, uuid_for)
 from test_filesystems import ALL, GROUPED, Replies
 from test_second_read import REFUSED, SHOW_ABORT_REAL
 
@@ -125,8 +125,9 @@ def _main(monkeypatch, capsys, tmp_path, argv, shows, scrubs, sudo):
 
 
 SHOW_ONE = make_show(uuid_for(1), "/dev/sda")
-# /mnt/b's show never has its filesystem: an abort that stays as root; the empty reply an abort leaves behind the
-# per-command sudo fallback on an EL7 terminal, which 0.51 does not read again.
+# What /mnt/b's show would answer if it were asked (0.51 asked it at discovery, and its mount split off): an abort that
+# stays as root; the empty reply an abort leaves behind the per-command sudo fallback on an EL7 terminal, which 0.51
+# does not read again. The kernel answers for all three mounts, so 0.52 asks it for none: these replies are never read.
 B_NEVER_SHOWN = {
     False: {"/mnt/a": [SHOW_ONE], "/mnt/b": [SHOW_ABORT_REAL], "/mnt/c": [SHOW_ONE]},
     True: {"/mnt/a": [SHOW_ONE], "/mnt/b": [[]], "/mnt/c": [SHOW_ONE]},
@@ -134,7 +135,8 @@ B_NEVER_SHOWN = {
 
 
 @pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
-def test_a_show_that_fails_for_one_mount_leaves_one_row_for_the_filesystem(monkeypatch, capsys, tmp_path, sudo):
+def test_discovery_asks_no_show_of_mounts_the_kernel_answers_for_so_the_filesystem_has_one_row(monkeypatch, capsys,
+                                                                                              tmp_path, sudo):
     code, rows, _started, out, calls = _main(monkeypatch, capsys, tmp_path, [], B_NEVER_SHOWN[sudo],
                                              {m: [SCRUB_FINISHED_OK] for m in ("/mnt/a", "/mnt/b", "/mnt/c")}, sudo)
     assert (code, [row[0] for row in rows]) == (statbtrfs.EXIT_OK, ["/mnt/a, /mnt/b, /mnt/c"]), out
@@ -143,7 +145,8 @@ def test_a_show_that_fails_for_one_mount_leaves_one_row_for_the_filesystem(monke
 
 
 @pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
-def test_a_show_that_fails_for_one_mount_starts_one_scrub_of_the_filesystem(monkeypatch, capsys, tmp_path, sudo):
+def test_discovery_asks_no_show_of_mounts_the_kernel_answers_for_so_one_scrub_of_the_filesystem_starts(
+        monkeypatch, capsys, tmp_path, sudo):
     scrubs = {m: [SCRUB_NEVER, SCRUB_RUNNING, SCRUB_FINISHED_OK] for m in ("/mnt/a", "/mnt/b", "/mnt/c")}
     code, _rows, started, out, _calls = _main(monkeypatch, capsys, tmp_path,
                                               ["-s", "-m", "1", "-i", "1", "--scrub-command-lockout", "0"],
@@ -152,9 +155,10 @@ def test_a_show_that_fails_for_one_mount_starts_one_scrub_of_the_filesystem(monk
     assert not any("already running" in line for line in out), out
 
 
-def test_where_sudo_refuses_every_show_the_note_names_the_filesystem_once_with_all_its_mounts(monkeypatch, capsys,
-                                                                                             tmp_path):
-    # 0.51 made each mount a filesystem of its own there: a note a mount (and, with -s, a scrub start a mount).
+def test_where_sudo_refuses_the_poll_of_mounts_the_kernel_grouped_one_note_names_all_of_them(monkeypatch, capsys,
+                                                                                            tmp_path):
+    # 0.51's refused shows at discovery made each mount a filesystem of its own: a note a mount (and, with -s, a scrub
+    # start a mount). Now the kernel groups them, and the one poll (of the first mount) is what sudo refuses.
     mounts = ("/mnt/a", "/mnt/b", "/mnt/c")
     code, rows, _started, out, _calls = _main(monkeypatch, capsys, tmp_path, [], {m: [REFUSED] for m in mounts},
                                               {m: [REFUSED] for m in mounts}, sudo=True)
@@ -163,16 +167,21 @@ def test_where_sudo_refuses_every_show_the_note_names_the_filesystem_once_with_a
         "Could not fetch complete info for /mnt/a, /mnt/b, /mnt/c: sudo: a password is required. Skipping..."]
 
 
-def test_missing_btrfs_is_named_where_the_kernel_answers_for_every_mount(monkeypatch, capsys, tmp_path):
-    # The check no longer waits for every show to come back without a uuid: no show is run.
-    _kernel(monkeypatch, tmp_path, {"/mnt/a": uuid_for(1)})
+@pytest.mark.parametrize("closed", [False, True], ids=["answered", "closed"])
+def test_missing_btrfs_is_named_before_any_command_whether_or_not_the_kernel_answers_for_the_mount(
+        monkeypatch, capsys, tmp_path, closed):
+    # The check no longer waits for every show to come back without a uuid. The kernel answers for /mnt/a, or it does
+    # not open for this user and discovery would ask `btrfs filesystem show` for it: no command runs in either case.
+    _kernel(monkeypatch, tmp_path, {} if closed else {"/mnt/a": uuid_for(1)}, closed=["/mnt/a"] if closed else [])
     test_cli._only_path(monkeypatch, tmp_path, with_btrfs=False)
     install_mounts(monkeypatch, statbtrfs, ["/dev/sda1 /mnt/a btrfs rw,relatime 0 0"])
+    replies = install_command_map(monkeypatch, Replies({}), statbtrfs)
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_FAILURE
     out = capsys.readouterr().out
     assert "btrfs not found on PATH: install btrfs-progs" in out
     assert "Could not fetch" not in out
+    assert replies.calls == []
 
 
 def test_with_no_btrfs_mount_a_missing_btrfs_is_not_what_is_said(monkeypatch, capsys, tmp_path):
