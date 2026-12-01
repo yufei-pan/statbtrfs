@@ -1,4 +1,5 @@
 import errno
+import io
 import os
 import sys
 
@@ -511,13 +512,15 @@ class FakeBtrfs:
 # The kernel's btrfs calls by their numbers, so that the fake answers each by its own: linux/ioctl.h's _IOC (direction 2
 # read, 3 read and write; size; magic 0x94; number), with the numbers and the argument sizes of linux/btrfs.h
 # (BTRFS_IOC_FS_INFO _IOR nr 31, btrfs_ioctl_fs_info_args 1024 bytes; DEV_INFO _IOWR 30, 4096 bytes; GET_DEV_STATS
-# _IOWR 52, 1032 bytes; SPACE_INFO _IOWR 20, the 16-byte header). The same on x86 and ARM.
+# _IOWR 52, 1032 bytes; SPACE_INFO _IOWR 20, the 16-byte header; START_SYNC _IOR 24, a u64). The same on x86 and ARM.
+# Typed here from the header and checked by hand against it (2026-12-01), not read from it: a number wrong the same way
+# in statbtrfs.py and here would pass.
 def _ioc(direction, nr, size):
     return (direction << 30) | (size << 16) | (0x94 << 8) | nr
 
 
 IOC = {"FS_INFO": _ioc(2, 31, 1024), "DEV_INFO": _ioc(3, 30, 4096), "GET_DEV_STATS": _ioc(3, 52, 1032),
-       "SPACE_INFO": _ioc(3, 20, 16)}
+       "SPACE_INFO": _ioc(3, 20, 16), "START_SYNC": _ioc(2, 24, 8)}
 IOC_NAMES = {request: name for name, request in IOC.items()}
 GiB = 1024 ** 3
 NO_ERRORS = (0, 0, 0, 0, 0)
@@ -531,25 +534,29 @@ def _u64(value):
 
 class FakeKernel:
     """The kernel as statbtrfs asks it, faked at the calls it makes: os.open of a mount or of a device path, and
-    fcntl.ioctl on an open mount (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO); a device path the kernel
-    lists is its own name for os.path.realpath. The real kernel_fs_info and kernel_reading are put back (conftest
-    replaces them); kernel_devices stays as the test sets it.
+    fcntl.ioctl on an open mount (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO, START_SYNC); a device path the
+    kernel lists is its own name for os.path.realpath, and the name a device-mapper node has (/sys/block/dm-N/dm/name,
+    /dev/mapper/<name>) is the fake's too, never the host's. The real kernel_fs_info and kernel_reading are put back
+    (conftest replaces them); kernel_devices stays as the test sets it.
 
     mounts: {mount: fsid}. devices: {fsid: {devid: (path, counters)}}, counters the five numbers in the kernel's order
     (write, read, flush, corruption, generation), or the errno the counters call fails with (errno.ENODEV: none kept);
     a fsid not listed has one device, devid 1 at /dev/sda, with no errors. used: the used bytes of each space slot (data,
-    system, metadata...); reserve: the used bytes of the global reserve's slot, which the kernel gives last, and only
-    where the caller's buffer has room for it (None: no such slot). closed: mounts that do not open (EACCES, as a mode
-    700 directory for a user who is not root). not_btrfs: mounts that open and refuse every call (ENOTTY, another
-    filesystem mounted over it). nodes: {device path: errno its open fails with, 0 for none} (ENOENT: not there; ENXIO: a
-    node with no disk behind it); a device path the kernel lists opens. fails: {call name: errno} that call fails with.
-    Any other path opens for real. calls: (mount, call name, devid)."""
+    system, metadata...); reserve: the used bytes of the global reserve's slot, which the kernel always gives, last, and
+    only where the caller's buffer has room for it (None: no such slot, as no kernel has it). closed: mounts that do
+    not open (EACCES, as a mode 700 directory for a user who is not root). not_btrfs: mounts that open and refuse every
+    call (ENOTTY, another filesystem mounted over it). nodes: {device path: errno its open fails with, 0 for none}
+    (ENOENT: not there; ENXIO: a node with no disk behind it); a device path the kernel lists opens. fails: {call
+    name: errno} that call fails with (START_SYNC: EROFS as a forced read-only filesystem gives; it succeeds
+    otherwise). dm_names: {"dm-3": "vg-data"}, each such node's name, whose /dev/mapper/<name> exists unless nodes says
+    ENOENT for it; a dm node not listed has none (no such dm device). Any other path opens for real. calls: (mount,
+    call name, devid)."""
 
     def __init__(self, mounts, devices=None, used=(GiB,), closed=(), not_btrfs=(), nodes=None, fails=None,
-                 reserve=None):
+                 reserve=0, dm_names=None):
         self.mounts, self.devices, self.used, self.reserve = dict(mounts), dict(devices or {}), list(used), reserve
         self.closed, self.not_btrfs = set(closed), set(not_btrfs)
-        self.nodes, self.fails = dict(nodes or {}), dict(fails or {})
+        self.nodes, self.fails, self.dm_names = dict(nodes or {}), dict(fails or {}), dict(dm_names or {})
         self.calls = []
 
     def _devices(self, fsid):
@@ -566,7 +573,7 @@ class FakeKernel:
         return slots + ([] if self.reserve is None else [(GLOBAL_RESERVE, 5 * 1024 ** 2, self.reserve)])
 
     def install(self, monkeypatch, tmp_path):
-        real_open, real_realpath = os.open, os.path.realpath
+        real_open, real_realpath, real_exists = os.open, os.path.realpath, os.path.exists
         opened = {}
 
         def fake_open(path, flags, *args, **kwargs):
@@ -585,6 +592,22 @@ class FakeKernel:
 
         def realpath(path, *args, **kwargs):
             return path if self._is_device(path) else real_realpath(path, *args, **kwargs)
+
+        def exists(path):
+            # /dev/mapper/<name> of a dm node the fake names; anything else is the host's
+            if not str(path).startswith("/dev/mapper/"):
+                return real_exists(path)
+            return path in {f"/dev/mapper/{name}" for name in self.dm_names.values()} and not self.nodes.get(path, 0)
+
+        def fake_builtin_open(path, *args, **kwargs):
+            # statbtrfs' open() of /sys/block/<dm-N>/dm/name: the name and a newline, as the kernel gives it
+            prefix, suffix = "/sys/block/", "/dm/name"
+            if str(path).startswith(prefix) and str(path).endswith(suffix):
+                name = self.dm_names.get(str(path)[len(prefix):-len(suffix)])
+                if name is None:
+                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+                return io.StringIO(name + "\n")
+            return open(path, *args, **kwargs)
 
         def ioctl(fd, request, buf, *args):
             mount, name = opened[fd], IOC_NAMES[request]
@@ -608,6 +631,8 @@ class FakeKernel:
                 buf[8:16] = _u64(given if slots else len(kernel))
                 for n, (flags, total, used) in enumerate(kernel[:given]):
                     buf[16 + 24 * n:40 + 24 * n] = _u64(flags) + _u64(total) + _u64(used)
+            elif name == "START_SYNC":
+                assert len(buf) == 8  # the transaction's id goes there; statbtrfs reads only the call's errno
             elif devid not in devices:
                 raise OSError(errno.ENODEV, os.strerror(errno.ENODEV))
             elif name == "DEV_INFO":
@@ -625,6 +650,8 @@ class FakeKernel:
 
         monkeypatch.setattr(statbtrfs.os, "open", fake_open)
         monkeypatch.setattr(statbtrfs.os.path, "realpath", realpath)
+        monkeypatch.setattr(statbtrfs.os.path, "exists", exists)
+        monkeypatch.setattr(statbtrfs, "open", fake_builtin_open, raising=False)
         monkeypatch.setattr(statbtrfs.fcntl, "ioctl", ioctl)
         for name, real in _REAL_KERNEL.items():
             monkeypatch.setattr(statbtrfs, name, real, raising=False)
