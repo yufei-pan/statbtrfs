@@ -321,6 +321,39 @@ def test_a_moment_of_the_kernel_is_read_again_behind_sudo_too(monkeypatch, capsy
     assert [row[1] for row in run.rows] == ["/dev/loop0, /dev/loop1"]
 
 
+@pytest.mark.parametrize("scrub", [REFUSED, []], ids=["refused", "empty"])
+def test_behind_sudo_a_reading_beside_a_scrub_status_of_sudos_is_not_read_again(monkeypatch, capsys, tmp_path, scrub):
+    # A second read runs the scrub status again too: where that reply can be sudo's refusal, nothing is asked again
+    # (one refused sudo a run, where 0.52 refused three). The device that does not open counts.
+    devices = {FSID: {1: ("/dev/loop0", NO_ERRORS), 2: ("/dev/loop1", NO_ERRORS)}}
+    kernel = FakeKernel({"/mnt/a": FSID}, devices, nodes={"/dev/loop1": errno.ENOENT})
+    run = _run(monkeypatch, capsys, tmp_path, kernel, {("btrfs", "scrub", "status", "/mnt/a"): [scrub]},
+               states=[{FSID: RAID1}], sudo=True)
+    assert (run.code, run.commands, run.waits) == (statbtrfs.EXIT_PROBLEMS, [[SCRUB_STATUS]], []), run.out
+    assert [row[1] for row in run.rows] == ["/dev/loop0, 1 missing"]
+
+
+def test_run_as_root_a_reading_beside_an_empty_scrub_status_is_read_again(monkeypatch, capsys, tmp_path):
+    devices = {FSID: {1: ("/dev/loop0", NO_ERRORS), 2: ("/dev/loop1", NO_ERRORS)}}
+    kernel = FakeKernel({"/mnt/a": FSID}, devices, nodes={"/dev/loop1": errno.ENOENT})
+    run = _run(monkeypatch, capsys, tmp_path, kernel, {("btrfs", "scrub", "status", "/mnt/a"): [[], SCRUB_FINISHED_OK]},
+               states=[{FSID: {1: ("/dev/loop0", NO_ERRORS)}}])
+    assert (run.code, run.commands) == (statbtrfs.EXIT_OK, [[SCRUB_STATUS]] * 2), run.out
+    assert [row[1] for row in run.rows] == ["/dev/loop0"]
+
+
+def test_behind_sudo_show_and_stats_beside_a_scrub_status_of_sudos_are_not_read_again(monkeypatch, capsys, tmp_path):
+    # Where no mount opens, the same rule: a device moment in show (6.1, a device removed) beside a refused scrub status
+    # is not read again (0.52 read all three again, asking sudo for the refused one once more).
+    from test_second_read import HEALTHY_STATS, SHOW_REMOVE_MOMENT
+    replies = {("btrfs", "filesystem", "show", "/mnt/a"): [SHOW_REMOVE_MOMENT],
+               ("btrfs", "device", "stats", "/mnt/a"): [HEALTHY_STATS],
+               ("btrfs", "scrub", "status", "/mnt/a"): [REFUSED]}
+    run = _run(monkeypatch, capsys, tmp_path, FakeKernel({}, closed=["/mnt/a"]), replies, sudo=True)
+    assert run.commands[1:] == [[["filesystem", "show", "/mnt/a"], ["device", "stats", "/mnt/a"], SCRUB_STATUS]]
+    assert run.code == statbtrfs.EXIT_PROBLEMS, run.out
+
+
 def test_the_kernels_count_above_the_readings_is_waited_for_once(monkeypatch, capsys, tmp_path):
     # EL7's count (num_devices less its list) above what the reading says: the second read waits 0.5 s first.
     kernel = FakeKernel({"/mnt/a": FSID}, {FSID: RAID1})

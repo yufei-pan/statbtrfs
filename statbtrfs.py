@@ -605,8 +605,8 @@ def read_kernel_devices(fs):
 #   no_counters    the devices kept no counters of (ENODEV, "No such device"), as device stats names them
 #   failed         device stats' own lines for a query that failed otherwise (from the kernel, none: no reading)
 #   counters_only  every device's counters came back, and nothing else
-#   answered       it may be read again: the kernel's always (no sudo to refuse), the commands' only where both replies
-#                  are btrfs's (command_reading)
+#   answered       none of it can be sudo's refusal: the kernel's always, the commands' only where both replies are
+#                  btrfs's (command_reading); _unclear asks for a second read only then
 #   show_said, stats_said  what the source said, for the note where the filesystem or its counters could not be read
 Reading = namedtuple('Reading', 'shown used paths missing counters no_counters failed counters_only answered '
                                 'show_said stats_said')
@@ -955,6 +955,15 @@ SCRUB_UNKNOWN = {"scrub_status": "unknown", "scrub_time": "N/A", "scrub_rate": "
 # A scrub that stopped before covering the filesystem: cancelled (aborted) or its process killed (interrupted).
 SCRUB_INCOMPLETE = ("aborted", "interrupted")
 
+def _scrub_answered(reply):
+    """Whether a `btrfs scrub status` reply is btrfs's, so that asking for it again can't be refused (reread_unclear,
+    _unclear): run as root, any reply; behind the per-command sudo fallback, one with a line btrfs wrote (its first line,
+    its WARNING, EL7's glibc abort line), as a reply with none can be sudo's refusal, and each refusal can count as a
+    failed login (_show_answered's rule). On EL7 at a terminal an abort leaves the reply empty (glibc writes to the
+    terminal): not asked again either."""
+    return not USE_SUDO or any(line.startswith(_SCRUB_REPLY_STARTS) or _SCRUB_READ_FAILED_RX.match(line)
+                               or _ABORT_RX.match(line) for line in reply)
+
 # Sizes as btrfs-progs prints them (pretty_size: two decimals, binary units), e.g. "5.87GiB", "0.00B".
 _SIZE_UNITS = ("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
 _SIZE_RX = re.compile(r'(\d+(?:\.\d+)?)(' + '|'.join(_SIZE_UNITS) + r')')
@@ -1045,12 +1054,7 @@ def parse_scrub_status(lines):
     if (any(_SCRUB_READ_FAILED_RX.match(line) for line in lines)
             or scrub_data["scrub_status"] == "Never" and not any(line.startswith(_SCRUB_REPLY_STARTS) for line in lines)):
         scrub_data.update(SCRUB_UNKNOWN)
-    # Whether the reply is btrfs's, so that asking for it again can't be refused (reread_unclear): run as root, any reply;
-    # behind the per-command sudo fallback, one with a line btrfs wrote (its first line, its WARNING, EL7's glibc abort
-    # line), as a reply with none can be sudo's refusal, and each refusal can count as a failed login (_show_answered's
-    # rule). On EL7 at a terminal an abort leaves the reply empty (glibc writes to the terminal): not asked again either.
-    scrub_data["answered"] = not USE_SUDO or any(line.startswith(_SCRUB_REPLY_STARTS) or _SCRUB_READ_FAILED_RX.match(line)
-                                                 or _ABORT_RX.match(line) for line in lines)
+    scrub_data["answered"] = _scrub_answered(lines)  # reread_unclear asks it again only then
     scrub_data["incomplete"] = scrub_data["scrub_status"] in SCRUB_INCOMPLETE
     if scrub_data["incomplete"] and not scrub_data["has_errors"]:
         # No errors in what it covered, but it did not cover everything: not OK.
@@ -1151,13 +1155,14 @@ KERNEL_SETTLE_SECONDS = 0.5
 
 def _unclear(entry):
     """Whether a poll_once() entry may be read again: its reading says a device is missing (it or the kernel's count),
-    has no filesystem in it, or not every device's counters only; and it may be asked again (Reading.answered): a
-    reading from the kernel always, as no sudo can refuse it; one from the commands only where both replies are btrfs's,
-    as behind the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal, and each refusal can
-    count as a failed login: with such a reply nothing is asked again, whatever the other reply or the kernel says."""
-    _fs, reading, _scrub, _forced, kernel = entry
-    return bool(reading.answered and (not reading.shown or reading.missing or (kernel is not None and kernel[0])
-                                      or not reading.counters_only))
+    has no filesystem in it, or not every device's counters only; and every command reply the second read would ask
+    again is btrfs's: behind the per-command sudo fallback a reply with no line of btrfs's can be sudo's refusal, and
+    each refusal can count as a failed login, so with such a reply nothing is asked again, whatever the other replies
+    or the kernel say. A reading from the kernel needs no command (Reading.answered); one from the commands, both its
+    replies btrfs's; and the scrub status reply, which the second read asks again too (_scrub_answered)."""
+    _fs, reading, scrub, _forced, kernel = entry
+    return bool(reading.answered and _scrub_answered(scrub) and (
+        not reading.shown or reading.missing or (kernel is not None and kernel[0]) or not reading.counters_only))
 
 def _kernel_counts_more(entry):
     """Whether EL7's count (num_devices less its list; not where the kernel has devinfo/) has more devices missing than
