@@ -270,7 +270,7 @@ def test_with_no_device_kept_counters_of_no_counter_was_read(monkeypatch, capsys
     assert run.code == statbtrfs.EXIT_PROBLEMS  # devid 2 is missing: a problem, which exit_code puts before a failed read
     assert run.rows[0][1:8] == ["/dev/loop0, 1 missing", "1.00GiB", "N/A", "N/A", "N/A", "N/A", "N/A"]
     assert _notes(run) == ['/mnt/a: error counters N/A for /dev/loop0, devid:2 (btrfs answered "No such device").',
-                           "Could not read the device stats of /mnt/a: No such device."]
+                           "Could not read the device stats of /mnt/a: {}.".format(os.strerror(errno.ENODEV))]
 
 
 def test_with_no_device_kept_counters_of_and_none_missing_no_counter_read_is_a_failed_read(monkeypatch, capsys,
@@ -279,7 +279,8 @@ def test_with_no_device_kept_counters_of_and_none_missing_no_counter_read_is_a_f
     run = _run(monkeypatch, capsys, tmp_path, FakeKernel({"/mnt/a": FSID}, devices))
     assert run.code == statbtrfs.EXIT_FAILURE, run.out
     assert run.rows[0][1:8] == ["/dev/loop0, /dev/loop1", "1.00GiB", "N/A", "N/A", "N/A", "N/A", "N/A"]
-    assert "Could not read the device stats of /mnt/a: No such device." in _notes(run)
+    # the kernel's own text for ENODEV ("No such device" on Linux; macOS words it otherwise)
+    assert "Could not read the device stats of /mnt/a: {}.".format(os.strerror(errno.ENODEV)) in _notes(run)
 
 
 # `btrfs filesystem show` sums the used bytes of every slot of BTRFS_IOC_SPACE_INFO, the global reserve's too (btrfs-progs'
