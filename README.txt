@@ -45,9 +45,12 @@ Known limitations (see docs/limitations.md):
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
     running statbtrfs as root, avoids it.
   - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
-    first mount by name (the one statbtrfs reads it through), or all its mounts: otherwise that filesystem is skipped
-    with "Could not fetch complete info ... sudo: a password is required" and exit 2. A rule for `btrfs` with any
-    path, or running statbtrfs as root, avoids it.
+    first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
+    one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
+    with sudo's refusal) and exit 2. A rule for `btrfs` with any path, or running statbtrfs as root, avoids it.
+  - Run as root, while a disk's SCSI host is in error recovery (a failing disk, a lost path), a read waits in
+    statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
+    returns (0.52 took as long to print its table, but a signal ended it within seconds).
 
 Upgrading to 0.53 from 0.52:
   - 0.52 was not released on its own: 0.53 also brings its changes (the next section).
@@ -77,8 +80,8 @@ Upgrading to 0.52 from 0.51:
   - Where sudo refuses every btrfs command, "Could not fetch complete info" comes once for each filesystem, naming all
     its mounts, where 0.51 gave one note (and with -s one scrub start) for each mount.
   - Behind the per-command sudo fallback, where a sudoers rule lists mount paths, a filesystem whose first mount by
-    name the rule leaves out is skipped whole (exit 2), even where it lists another of its mounts, which 0.51 read it
-    through: list the first mount too (Known limitations, above).
+    name the rule leaves out is skipped whole (exit 2), even where it lists another of its mounts, through which 0.51
+    read it: list the first mount too (Known limitations, above).
 
 Upgrading to 0.51 from 0.50:
   - A mounted filesystem whose `btrfs filesystem show` lists every device as missing (each row MISSING; btrfs-progs

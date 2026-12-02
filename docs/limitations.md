@@ -122,8 +122,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   it through the listed mount (a row, exit 0; with no pattern a row and a note for the other mount, exit 2), as it
   asked `filesystem show` for each mount and a refused one stayed a filesystem of its own. Where the listed mount is
   the first by name, 0.52 and later are better: exit 0 where 0.51 exited 2.
-- Workaround: list each filesystem's first mount by name, or all its mounts, in the rule; or let the rule allow
-  `btrfs` with any path; or run statbtrfs as root.
+- Workaround: list each filesystem's first mount by name (for `-s` also its first mount that is not read-only), or
+  all its mounts, in the rule; or let the rule allow `btrfs` with any path; or run statbtrfs as root.
 - Why: since 0.52 the mounts are grouped by the kernel's own filesystem id, so a refused mount can no longer be told
   apart from the rest by a refused show; learning which mount sudo allows would take a sudo command for each mount at
   the start (the part 0.52 removes), or another try after a refusal, which can count another failed login with
