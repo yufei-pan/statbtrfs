@@ -81,19 +81,22 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   with no filesystem in it: behind the fallback only one holding glibc's abort line is read again; any other (sudo's
   refusal, an empty one, or btrfs's own "ERROR:" line) is not: "Could not fetch complete info for <mount>", exit 2,
   as in 0.49. Run as root, every such show reply is read again. Two results of this, widened on 2026-11-30:
-  1. A `filesystem show` at discovery (the one that groups the mounts by filesystem) that is not read whole leaves
-     that mount a filesystem of its own for the run: two rows for one filesystem with subvolume mounts, and under
-     `-s` "Scrub already running on <mount>; counting it as running" for the second row (`-s -m 1` can start a
-     second scrub of it once the first ends). Behind the fallback on an EL7 terminal its reply is empty and is not
-     read again; as root, or with no terminal, it happens only when the show aborts again on the read again. On
-     EL7 under back-to-back device adds, runs split (0.50 in brackets): as root 23 of 4,442 (533 of 4,505) with no
-     terminal, 12 of 2,613 (363 of 2,630) on a terminal; behind the fallback 3 of 2,220 (224 of 2,242) with no
-     terminal, 104 of 1,041 (118 of 1,029) on a terminal.
-  2. In one shape 0.51 is worse than 0.50, never seen in 0.50's 1,029 runs behind the fallback on an EL7 terminal
+  1. A `filesystem show` at discovery that is not read whole leaves that mount a filesystem of its own for the run:
+     two rows for one filesystem with subvolume mounts, and under `-s` "Scrub already running on <mount>; counting it
+     as running" for the second row (`-s -m 1` can start a second scrub of it once the first ends). Since 0.52 the
+     mounts are grouped by the kernel's own filesystem id, and only a mount the kernel cannot be asked about (closed to
+     the user, as behind the fallback a mount point can be; or one that opens and is not btrfs, such as another
+     filesystem mounted over it) is asked through `filesystem show`, read as in 0.51: behind the fallback on an EL7
+     terminal its reply is empty and is not read again; as root, or with no terminal, it splits only when the show
+     aborts again on the read again. Behind the fallback on EL7 under back-to-back device adds, with one of four mounts
+     closed to the user, runs split (0.51 in brackets): with no terminal 10 of 5,242 (2 of 4,560; Fisher p 0.044,
+     worse than 0.51 in this one setup), on a terminal 66 of 2,119 (165 of 1,854). With every mount open, as root or
+     behind the fallback, none (0 of 45,911 runs; 0.51: 364 of 34,120).
+  2. In one shape this is worse than in 0.50, never seen in 0.50's 1,029 runs behind the fallback on an EL7 terminal
      (about 20 of its show replies were empty there, none beside a device stats or kernel reading that asked for
      a second read): a poll whose show aborted to an empty reply while the device stats or the kernel asked for a
-     second read. 0.50 read all three commands again and could recover; 0.51 reads none again: "Could not fetch
-     complete info for <mount>", exit 2.
+     second read. 0.50 read all three commands again and could recover; since 0.51 none is read again: "Could not
+     fetch complete info for <mount>", exit 2.
 - Why: a reply with no line statbtrfs recognizes as btrfs's can be sudo's refusal, and asking again can count
   another failed login with pam_faillock; statbtrfs gets no exit code from the commands it runs through the
   fallback, and telling sudo's words from a crash's would mean matching text it does not control. That holds for
@@ -101,14 +104,32 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   filesystem and glibc's abort line, not btrfs's error texts. (2) is that trade: an empty reply can't be told from
   sudo's refusal, and 0.50 asked a refused show once more where another reading asked for a second read, the failed
   login 0.51 no longer counts.
-- Revisit when: the command runner carries an exit code, or someone hits it. For (1), also when grouping the mounts
-  by the kernel's own fsid at discovery (`BTRFS_IOC_FS_INFO`, which `kernel_devices()` already reads) is built: with
-  `filesystem show` only for a mount that does not open, a show abort at discovery could then split only a mount
-  that does not open.
+- Revisit when: the command runner carries an exit code, or someone hits it. For (1), also when a mount statbtrfs
+  cannot open is grouped without `filesystem show` (statfs's f_fsid needs no open).
 - Approved: chief's decision, 2026-11-30 (C323), not the user's words: a known limitation. Widened to `filesystem
   show` replies: chief's decision, 2026-11-30 (C328), not the user's words. Widened on 2026-11-30 to a show at
   discovery that is not read whole and to one poll shape worse than 0.50: chief's decision, 2026-11-30 (C340), not
-  the user's words.
+  the user's words. Case (1) narrowed in 0.52: 2026-12-02, the user chose "Approve narrower entry (Recommended)".
+
+### A sudoers rule that lists mount paths must list each filesystem's first mount by name
+- Kind: known limitation
+- What the operator sees: run as a user (not root) through the per-command sudo fallback, with a sudoers rule for
+  btrfs that lists mount paths, a filesystem with several mounts whose first mount by name (the one statbtrfs reads
+  it through, and scrubs it through unless that mount is read-only) is not in the rule is skipped whole. With a rule
+  for /mnt/pool only, and the same filesystem also at /mnt/backup (measured with sudo 1.9.16): `statbtrfs pool` says
+  "Could not fetch complete info for /mnt/backup, /mnt/pool: sudo: a password is required. Skipping...", no row,
+  exit 2; `statbtrfs -s pool` says "Could not start scrub on /mnt/backup", no scrub, exit 2. 0.51 read and scrubbed
+  it through the listed mount (a row, exit 0; with no pattern a row and a note for the other mount, exit 2), as it
+  asked `filesystem show` for each mount and a refused one stayed a filesystem of its own. Where the listed mount is
+  the first by name, 0.52 and later are better: exit 0 where 0.51 exited 2.
+- Workaround: list each filesystem's first mount by name (for `-s` also its first mount that is not read-only), or
+  all its mounts, in the rule; or let the rule allow `btrfs` with any path; or run statbtrfs as root.
+- Why: since 0.52 the mounts are grouped by the kernel's own filesystem id, so a refused mount can no longer be told
+  apart from the rest by a refused show; learning which mount sudo allows would take a sudo command for each mount at
+  the start (the part 0.52 removes), or another try after a refusal, which can count another failed login with
+  pam_faillock.
+- Revisit when: someone hits it, or the commands can be run through any mount of the filesystem that sudo allows.
+- Approved: 2026-12-02, the user chose "Known limitation + README (Recommended)".
 
 ### A forced read-only filesystem behind mounts statbtrfs can't open
 - Kind: known limitation
@@ -121,3 +142,22 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   statbtrfs as root avoids it.
 - Revisit when: an operator hits it on a setup where statbtrfs can't run as root.
 - Approved: 2026-11-08, the user chose "Approve (Recommended)".
+
+### As root, a signal waits while a disk's SCSI host is in error recovery
+- Kind: known limitation
+- What the operator sees: statbtrfs run as root (also where it re-runs itself under sudo), on a filesystem with a disk
+  whose SCSI host is in error recovery (a failing disk, a lost path), waits in its own open of that disk's device
+  node, which the kernel holds back until the recovery ends (`sd_open`, an uninterruptible wait). Ctrl-C, SIGTERM and
+  SIGKILL (so `timeout -k` too) take effect only when the open returns. Measured on kernel 6.1 with a test disk whose
+  every command timed out: one open waited about 61 s; a SIGINT or SIGTERM sent 3 s into a run ended it about 58 s
+  later, where 0.52 ended 3 s after a SIGINT and at once after a SIGTERM, because the wait was in `btrfs filesystem
+  show`'s own process, which was left behind until the open returned. With no signal, 0.52 and 0.53 end 61 s after
+  the start with the same table ("1 missing", exit 1). Behind the per-command sudo fallback it does not happen (that
+  read is 0.52's). Not measured on EL7.
+- Why: the open is how `btrfs filesystem show` tells a dead disk whose node is left from a present one, and since
+  0.53 statbtrfs makes it itself as root, in place of the btrfs process. A thread does not help (a process with a
+  thread in that open ends only when the open returns, SIGKILL included); only a separate process for the opens gives
+  0.52's behaviour back, which is a new part and a process every read; reading a sysfs state in its place risks a
+  wrong "present".
+- Revisit when: someone hits it.
+- Approved: 2026-12-02, the user chose "Known limitation (Recommended)".

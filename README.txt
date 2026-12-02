@@ -44,6 +44,44 @@ Known limitations (see docs/limitations.md):
   - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
     running statbtrfs as root, avoids it.
+  - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
+    first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
+    one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
+    with sudo's refusal) and exit 2. A rule for `btrfs` with any path, or running statbtrfs as root, avoids it.
+  - Run as root, while a disk's SCSI host is in error recovery (a failing disk, a lost path), a read waits in
+    statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
+    returns (0.52 took as long to print its table, but a signal ended it within seconds).
+
+Upgrading to 0.53 from 0.52:
+  - 0.52 was not released on its own: 0.53 also brings its changes (the next section).
+  - Run as root (or by statbtrfs itself under sudo), a read takes a filesystem's devices, missing devices, error
+    counters and bytes used from the kernel, with calls that `btrfs filesystem show` and `btrfs device stats` make
+    themselves too (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO). A read's only btrfs command is `btrfs
+    scrub status` (0.52: three), so btrfs-progs 4.9.1's aborts (EL7, devices added back to back) no longer reach
+    the devices and counters. The table is the same. A filesystem is read through show and device stats, as
+    before, when none of its mounts can be asked: every mount of it has another filesystem mounted over it, a
+    kernel call fails (not ENODEV from the device and counter calls: "no such device", "no counters kept"), or the
+    ioctl numbers differ on this architecture.
+  - As root, where no device of a filesystem kept counters, "Could not read the device stats of <mount>" ends with
+    the kernel's "No such device", where 0.52 quoted btrfs's line, which names the device (the "error counters N/A
+    for <device>" note beside it does too).
+  - Behind the per-command sudo fallback nothing changes: a read runs the same three commands as in 0.52, and the
+    one plain sudo that decides, with no terminal, is still `btrfs filesystem show <first btrfs mount>`.
+
+Upgrading to 0.52 from 0.51:
+  - The mounts are grouped by filesystem at the start by the kernel's own filesystem id (BTRFS_IOC_FS_INFO, which
+    answers a user who is not root), not by `btrfs filesystem show`: a run makes one btrfs command fewer for each
+    btrfs mount the kernel answers for (behind the per-command sudo fallback, one sudo fewer). Only a mount the
+    kernel cannot be asked about (closed to the user, or one that opens and is not btrfs, such as another filesystem
+    mounted over it) is still asked through show, read as in 0.51, so a show that aborts at the start (EL7, devices
+    added back to back) can split off only that mount as a filesystem of its own for the run.
+  - As root, with btrfs missing from PATH, "btrfs not found on PATH" is said before any command runs (behind the
+    per-command sudo fallback, sudo's PATH decides, as before).
+  - Where sudo refuses every btrfs command, "Could not fetch complete info" comes once for each filesystem, naming all
+    its mounts, where 0.51 gave one note (and with -s one scrub start) for each mount.
+  - Behind the per-command sudo fallback, where a sudoers rule lists mount paths, a filesystem whose first mount by
+    name the rule leaves out is skipped whole (exit 2), even where it lists another of its mounts, through which 0.51
+    read it: list the first mount too (Known limitations, above).
 
 Upgrading to 0.51 from 0.50:
   - A mounted filesystem whose `btrfs filesystem show` lists every device as missing (each row MISSING; btrfs-progs
