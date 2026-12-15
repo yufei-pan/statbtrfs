@@ -54,7 +54,7 @@ Known limitations (see docs/limitations.md):
 
 Upgrading to 0.54 from 0.53:
   - The embedded multiCMD is now 1.83. It runs whenever the installed multiCMD is older than 1.83, missing, or
-    fails to import. Reports and exit codes do not change.
+    fails to import. At ordinary open-file limits, reports and exit codes do not change.
 
 Upgrading to 0.53 from 0.52:
   - 0.52 was not released on its own: 0.53 also brings its changes (the next section).
