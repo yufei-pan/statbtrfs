@@ -52,6 +52,10 @@ Known limitations (see docs/limitations.md):
     statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
     returns (0.52 took as long to print its table, but a signal ended it within seconds).
 
+Upgrading to 0.54 from 0.53:
+  - The embedded multiCMD is now 1.83. It runs whenever the installed multiCMD is older than 1.83, missing, or
+    fails to import. At ordinary open-file limits, reports and exit codes do not change.
+
 Upgrading to 0.53 from 0.52:
   - 0.52 was not released on its own: 0.53 also brings its changes (the next section).
   - Run as root (or by statbtrfs itself under sudo), a read takes a filesystem's devices, missing devices, error
