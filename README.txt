@@ -67,6 +67,8 @@ Upgrading to 0.55 from 0.54:
     exit code stays 2.
   - With no terminal (cron, ssh without -t, mssh), a user with a password rule for everything and a NOPASSWD rule for
     btrfs gets the report: 0.54 tried to run itself through sudo, which wanted a password, and exited 1.
+  - -s where no temporary file can be made (a full or read-only root, no tmpfs on /tmp) says of each filesystem that
+    its scrub could not be started, and why, and exits 2: 0.54 ended in a traceback at the first, exit 1.
   - A pattern that is a mount point (`/mnt/pool1`, or `/mnt/pool1/`) selects that filesystem alone, and `/` the root
     filesystem, or none where it is not btrfs. 0.54 took every pattern for a substring: `statbtrfs -s /` scrubbed
     every pool, `/mnt/pool1` took /mnt/pool10 too, and `/mnt/pool1/` found nothing. Any other pattern is as before.
