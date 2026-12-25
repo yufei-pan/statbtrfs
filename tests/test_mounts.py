@@ -70,4 +70,4 @@ def test_a_forced_read_only_mount_with_such_a_name_is_seen(tmp_path):
     line = "85 40 0:39 / /mnt/next\u0085line rw,relatime shared:67 - btrfs /dev/sda1 ro,space_cache,subvolid=5,subvol=/\n"
     f = tmp_path / "mountinfo"
     f.write_bytes(line.encode())
-    assert statbtrfs.parse_read_only(read_mountinfo(str(f))) == {"/mnt/next\u0085line": True}
+    assert statbtrfs.parse_forced_read_only(read_mountinfo(str(f))) == {"/mnt/next\u0085line"}

@@ -67,8 +67,6 @@ Upgrading to 0.55 from 0.54:
   Reported now, healthy in 0.54:
   - A filesystem unmounted while -w or -s runs is "no longer mounted", exit 2, and its queued scrub is not started: where
     its mount point lay on another btrfs (a btrfs root), 0.54 showed and scrubbed that one in its place.
-  - A filesystem that btrfs forced read-only after an error and somebody then remounted read-only, where one of its mounts
-    opens for the user.
   - A `btrfs device stats` that a signal killed part way is read again, then a failed read, exit 2.
   - A filesystem with a no-break or a wide space in its mount point (from a label): 0.54 left it out.
   Works now:

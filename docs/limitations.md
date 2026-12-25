@@ -138,3 +138,13 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   wrong "present".
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
+
+### A filesystem that btrfs forced read-only and somebody then remounted read-only reads healthy
+- Kind: deferred
+- What the operator sees: btrfs forced a filesystem read-only after an error, and somebody then ran `mount -o remount,ro`
+  on it: no "forced read-only", and exit 0 where no error counter went up; -s scrubs it. As in 0.54.
+- Why: /proc/self/mountinfo then reads as for one mounted `-o ro`. BTRFS_IOC_START_SYNC tells the two apart (measured on EL7
+  and 6.1), but from kernel 6.5 on it first deletes the inodes a crash left orphaned, also on a filesystem mounted `-o ro`
+  (from the source): a check must not write to a filesystem mounted read-only.
+- Revisit when: the next version. BTRFS_IOC_SYNC answers a forced filesystem with EROFS too and deletes nothing (from the
+  source of 6.12); measure it first on EL7, whose kernel may not pass the answer on, and on a current kernel.

@@ -75,17 +75,17 @@ REAL_REMOUNTED_RO_BESIDE = [
 ]
 
 
-@pytest.mark.parametrize("lines, read_only", [
-    (REAL_HEALTHY, {}),
-    (REAL_FORCED, {"/root/sample/a": True, "/root/sample/b": True}),
-    (REAL_MOUNTED_RO, {"/root/sample/a": False}),
-    (REAL_ONE_MOUNT_RO, {}),
-    (REAL_REMOUNTED_RO_BESIDE, {"/root/sample/a": False, "/root/sample/b": True}),
+@pytest.mark.parametrize("lines, forced", [
+    (REAL_HEALTHY, set()),
+    (REAL_FORCED, {"/root/sample/a", "/root/sample/b"}),
+    (REAL_MOUNTED_RO, set()),
+    (REAL_ONE_MOUNT_RO, set()),
+    (REAL_REMOUNTED_RO_BESIDE, {"/root/sample/b"}),
 ], ids=["healthy", "forced", "mounted-ro", "one-mount-ro", "remounted-ro-beside"])
-def test_read_only_filesystems_on_real_el7_mountinfo(lines, read_only):
-    assert statbtrfs.parse_read_only(lines) == read_only
+def test_forced_read_only_on_real_el7_mountinfo(lines, forced):
+    assert statbtrfs.parse_forced_read_only(lines) == forced
 
-def test_a_read_only_filesystem_is_listed_with_whether_the_mount_is_read_write():
+def test_forced_is_read_write_mount_on_a_read_only_filesystem():
     lines = [
         FORCED,
         mountinfo_line("/mnt/b", "ro,relatime", "ro,space_cache"),           # mounted -o ro
@@ -93,7 +93,7 @@ def test_a_read_only_filesystem_is_listed_with_whether_the_mount_is_read_write()
         mountinfo_line("/mnt/d", "ro,relatime", "rw,space_cache"),           # one mount ro, the filesystem rw
         "41 1 0:41 / /mnt/e rw,relatime shared:41 - ext4 /dev/sde ro,errors=remount-ro",  # not btrfs
     ]
-    assert statbtrfs.parse_read_only(lines) == {"/mnt/a": True, "/mnt/b": False}
+    assert statbtrfs.parse_forced_read_only(lines) == {"/mnt/a"}
 
 
 def test_forced_reads_the_options_after_the_optional_tags():
@@ -102,12 +102,12 @@ def test_forced_reads_the_options_after_the_optional_tags():
         "40 1 0:40 / /mnt/a rw,relatime - btrfs /dev/x ro,space_cache,subvolid=5,subvol=/",
         "41 1 0:41 /sv /mnt/my\\040b rw,relatime shared:4 master:2 - btrfs /dev/x ro,space_cache,subvol=/sv",
     ]
-    assert statbtrfs.parse_read_only(lines) == {"/mnt/a": True, "/mnt/my b": True}
+    assert statbtrfs.parse_forced_read_only(lines) == {"/mnt/a", "/mnt/my b"}
 
 
 @pytest.mark.parametrize("line", ["", "garbage", "40 1 0:40 / /mnt/a rw,relatime shared:1", "40 1 0:40 / /mnt/a rw - btrfs"])
 def test_forced_skips_lines_it_cannot_read(line):
-    assert statbtrfs.parse_read_only([line]) == {}
+    assert statbtrfs.parse_forced_read_only([line]) == set()
 
 
 def test_read_mountinfo_reads_the_file_and_none_when_it_cannot(tmp_path):
@@ -129,7 +129,7 @@ def test_plain_status_reports_a_forced_read_only_filesystem(monkeypatch, capsys)
     out = capsys.readouterr().out
     assert rows[0][0] == f"{statbtrfs.RED}forced read-only{statbtrfs.RESET}: /mnt/a"
     assert rows[1][0] == "/mnt/b"
-    assert "/mnt/a: read-only, and takes no writes: btrfs forced it so after an error" in out
+    assert "/mnt/a: read-only, though mounted read-write, so it takes no writes" in out
     assert "dmesg" in out and "unmount and mount it again, or reboot" in out
     assert "/mnt/b:" not in out
 
@@ -137,7 +137,6 @@ def test_plain_status_reports_a_forced_read_only_filesystem(monkeypatch, capsys)
 @pytest.mark.parametrize("line", [ON_PURPOSE, HEALTHY], ids=["mounted-ro", "healthy"])
 def test_a_filesystem_not_forced_is_not_reported(monkeypatch, capsys, line):
     _status(monkeypatch, "/mnt/a")
-    monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: 0)
     install_mountinfo(monkeypatch, statbtrfs, [line])
     assert _run(monkeypatch, []) == statbtrfs.EXIT_OK
     assert "forced" not in capsys.readouterr().out
@@ -173,11 +172,10 @@ def test_watch_reports_a_filesystem_forced_read_only_during_the_run(monkeypatch)
     assert fake.status_polls == 4
 
 
-@pytest.mark.parametrize("line", [FORCED, ON_PURPOSE], ids=["mounted-rw", "remounted-ro"])
-def test_scrub_does_not_scrub_a_forced_filesystem(monkeypatch, capsys, line):
+def test_scrub_does_not_scrub_a_forced_filesystem(monkeypatch, capsys):
     # It would be scrubbed read-only (statvfs says read-only) and could end "finished, OK".
     fake = FakeBtrfs(["/mnt/a", "/mnt/b"], polls=1).install(monkeypatch, statbtrfs)
-    install_mountinfo(monkeypatch, statbtrfs, [line, mountinfo_line("/mnt/b", n=41)])
+    install_mountinfo(monkeypatch, statbtrfs, [FORCED, mountinfo_line("/mnt/b", n=41)])
     code = _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"])
     out = capsys.readouterr().out
     assert [m for m, _ in fake.started] == ["/mnt/b"]
@@ -222,27 +220,9 @@ def test_the_first_mount_that_answers_decides(monkeypatch):
     assert asked == ["/mnt/a", "/mnt/b"]
 
 
-def test_a_forced_filesystem_remounted_read_only_is_still_reported(monkeypatch, capsys):
-    # btrfs accepts `mount -o remount,ro` of it, and mountinfo then reads as for one mounted `-o ro`: 0.54 did not ask, and
-    # said healthy.
-    _status(monkeypatch, "/mnt/a")
-    install_mountinfo(monkeypatch, statbtrfs, [ON_PURPOSE])
-    assert _run(monkeypatch, []) == statbtrfs.EXIT_PROBLEMS
-    assert "/mnt/a: read-only, and takes no writes: btrfs forced it so after an error" in capsys.readouterr().out
-
-
-def test_a_filesystem_mounted_read_only_that_cannot_be_asked_is_not_reported(monkeypatch, capsys):
-    # A user who can open none of its mounts: nothing looks forced, and no healthy `-o ro` filesystem exits 2.
-    _status(monkeypatch, "/mnt/a")
-    install_mountinfo(monkeypatch, statbtrfs, [ON_PURPOSE])
-    monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: errno.EACCES)
-    assert _run(monkeypatch, []) == statbtrfs.EXIT_OK
-    assert "forced" not in capsys.readouterr().out
-
-
-def test_a_filesystem_that_is_not_read_only_is_not_asked(monkeypatch):
+def test_only_candidates_are_asked(monkeypatch):
     _status(monkeypatch, "/mnt/a", "/mnt/b")
-    install_mountinfo(monkeypatch, statbtrfs, [mountinfo_line("/mnt/a", "ro,relatime"), mountinfo_line("/mnt/b", n=41)])
+    install_mountinfo(monkeypatch, statbtrfs, [ON_PURPOSE, mountinfo_line("/mnt/b", n=41)])
     monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: pytest.fail("asked " + mount))
     assert _run(monkeypatch, []) == statbtrfs.EXIT_OK
 
@@ -284,7 +264,7 @@ def test_d_does_not_hide_a_forced_filesystem(monkeypatch, capsys, argv):
     install_mountinfo(monkeypatch, statbtrfs, [FORCED])
     assert _run(monkeypatch, argv) == statbtrfs.EXIT_PROBLEMS
     out = capsys.readouterr().out
-    assert "/mnt/a: read-only, and takes no writes" in out
+    assert "/mnt/a: read-only, though mounted read-write" in out
     assert "nothing to do" not in out
 
 
@@ -363,13 +343,13 @@ def test_a_candidate_that_cannot_be_opened_leaves_it_to_the_filesystems_other_mo
     asked = []
     answers = {"/mnt/a": errno.EACCES, "/mnt/b": other}
     monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: asked.append(mount) or answers[mount])
-    assert statbtrfs.forced_state(_two_mounts(), {"/mnt/a": True, "/mnt/b": False}) == forced
+    assert statbtrfs.forced_state(_two_mounts(), {"/mnt/a"}) == forced
     assert asked == ["/mnt/a", "/mnt/b"]
 
 
-def test_forced_state_asks_nothing_of_a_filesystem_that_is_not_read_only(monkeypatch):
+def test_a_filesystem_with_no_candidate_is_not_asked(monkeypatch):
     monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: pytest.fail("asked " + mount))
-    assert statbtrfs.forced_state(_two_mounts(), {}) is False
+    assert statbtrfs.forced_state(_two_mounts(), set()) is False
 
 
 # --- the -s summary names what -d skipped, and the mountinfo note comes once ----------
@@ -523,7 +503,7 @@ def test_a_forced_filesystem_whose_show_cannot_be_read_is_still_reported(monkeyp
     assert _run(monkeypatch, []) == statbtrfs.EXIT_PROBLEMS
     out = capsys.readouterr().out
     assert "Could not fetch complete info for /mnt/a" in out
-    assert "/mnt/a: read-only, and takes no writes: btrfs forced it so after an error" in out
+    assert "/mnt/a: read-only, though mounted read-write, so it takes no writes" in out
 
 
 def test_the_help_and_the_readme_list_the_exit_codes_of_0_43():
