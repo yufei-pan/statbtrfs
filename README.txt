@@ -45,8 +45,8 @@ Known limitations (see docs/limitations.md):
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
   - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
-    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
-    running statbtrfs as root, avoids it.
+    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs avoids it (on
+    sudo 1.9.9, beside a password rule for everything, still one a run), and so does running statbtrfs as root.
   - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
     first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
     one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
@@ -87,7 +87,7 @@ Upgrading to 0.55 from 0.54:
     start says "exit code 1", also where a scrub is running already.
   Output:
   - A table in a pipe or a file is whole, not cut to the width of the terminal the command was typed in, unless `COLUMNS` is
-    in the environment (as under `watch`, run as root: sudo drops it).
+    in the environment, as under `watch`. sudo drops it: without root, run `watch` itself through sudo (`sudo watch statbtrfs`).
   - Characters of a mount point that can't be printed show as \n, \x1b or \udcff: in 0.54 a line break split the table,
     and a name that is not UTF-8 ended the run in a traceback.
 

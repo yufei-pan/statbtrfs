@@ -57,8 +57,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   1.9.5), as in 0.46; since 0.55, where a password rule also allows statbtrfs itself, such a start runs as `sudo -n`, which
   only 1.9.9 counts. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
   cron run every 5 minutes can lock it, and on sudo 1.9.9, or with `-s` on three filesystems, a single run can. A
-  NOPASSWD rule, a no-question sign-in and an askpass helper leave none (one for btrfs beside a password rule for everything:
-  one a run on sudo 1.9.9).
+  NOPASSWD rule, a no-question sign-in and an askpass helper leave none; but beside a password rule for everything, sudo 1.9.9
+  counts one a run with a NOPASSWD rule for btrfs, and two with one that names statbtrfs.py with its arguments (none where it
+  ends in `statbtrfs.py *`).
 - Workaround: NOPASSWD for btrfs, or run statbtrfs as root.
 - Why: telling "would ask" from "would not" with no terminal takes one sudo that may ask (and fails, counted);
   asking `sudo -l` first and then always running `sudo -n` measured worse.
