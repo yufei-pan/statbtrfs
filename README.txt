@@ -70,6 +70,8 @@ Upgrading to 0.55 from 0.54:
   - A pattern that is a mount point (`/mnt/pool1`, or `/mnt/pool1/`) selects that filesystem alone, and `/` the root
     filesystem, or none where it is not btrfs. 0.54 took every pattern for a substring: `statbtrfs -s /` scrubbed
     every pool, `/mnt/pool1` took /mnt/pool10 too, and `/mnt/pool1/` found nothing. Any other pattern is as before.
+  - A filesystem whose mount point has white space other than a space in its name (a no-break or a wide one, from a
+    label) has its row, its check and its scrub. 0.54 left it out without a word.
   - A table that goes to a pipe or a file is no longer cut to the width of the terminal the command was typed in:
     `statbtrfs | grep` searches all of it, and `statbtrfs | less` shows long lines.
 

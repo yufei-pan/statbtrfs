@@ -1,5 +1,6 @@
 import statbtrfs
 from fakes import MOUNT_LINES_MULTI, CommandMap, install_command_map, install_mounts
+from test_forced_read_only import read_mountinfo  # the real one: conftest replaces it for the other tests
 
 
 def test_parse_proc_mounts_keeps_btrfs_only():
@@ -54,3 +55,19 @@ def test_find_btrfs_mounts_empty(monkeypatch):
 def test_find_btrfs_mounts_all(monkeypatch):
     install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_MULTI)
     assert statbtrfs.find_btrfs_mounts() == ["/data", "/mnt/a", "/mnt/b"]
+
+
+def test_a_mount_point_with_white_space_the_kernel_does_not_escape_is_kept(tmp_path):
+    # It escapes space, tab, newline and backslash only. Up to 0.54 each of these mounts was left out without a word: no
+    # row, no check and no scrub.
+    names = ["no\u00a0break", "wide\u3000space", "next\u0085line", "line\u2028separator", "form\x0cfeed", "carriage\rreturn"]
+    f = tmp_path / "mounts"
+    f.write_bytes("".join(f"/dev/sd{chr(97 + n)}1 /mnt/{name} btrfs rw 0 0\n" for n, name in enumerate(names)).encode())
+    assert statbtrfs.parse_proc_mounts(statbtrfs.read_proc_mounts(str(f))) == [f"/mnt/{name}" for name in names]
+
+
+def test_a_forced_read_only_mount_with_such_a_name_is_seen(tmp_path):
+    line = "85 40 0:39 / /mnt/next\u0085line rw,relatime shared:67 - btrfs /dev/sda1 ro,space_cache,subvolid=5,subvol=/\n"
+    f = tmp_path / "mountinfo"
+    f.write_bytes(line.encode())
+    assert statbtrfs.parse_forced_read_only(read_mountinfo(str(f))) == {"/mnt/next\u0085line"}

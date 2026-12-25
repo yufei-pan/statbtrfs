@@ -477,17 +477,18 @@ _MOUNT_ESCAPE_RX = re.compile(r'\\([0-7]{3})')
 
 def read_proc_mounts(path=PROC_MOUNTS):
     try:
-        with open(path, encoding='utf-8', errors='surrogateescape') as f:
-            return f.read().splitlines()
+        with open(path, encoding='utf-8', errors='surrogateescape', newline='\n') as f:
+            return [line.rstrip('\n') for line in f]
     except OSError as e:
         print(f"{RED}Could not read {path}: {e}{RESET}")
         return []
 
 def parse_proc_mounts(lines):
-    # The kernel octal-escapes space, tab, newline and backslash in mountpoints (e.g. \040).
+    # The kernel octal-escapes space, tab, newline and backslash in mountpoints (e.g. \040), and no other white space or
+    # line end (U+00A0, U+3000, U+0085, a carriage return): a line is split at ' ' and the file at '\n' only.
     mounts = []
     for line in lines:
-        fields = line.split()
+        fields = line.split(' ')
         if len(fields) >= 3 and fields[2] == 'btrfs':
             mounts.append(_MOUNT_ESCAPE_RX.sub(lambda m: chr(int(m.group(1), 8)), fields[1]))
     return mounts
@@ -505,8 +506,8 @@ PROC_MOUNTINFO = '/proc/self/mountinfo'
 def read_mountinfo(path=PROC_MOUNTINFO):
     """The lines of mountinfo, or None if it can't be read."""
     try:
-        with open(path, encoding='utf-8', errors='surrogateescape') as f:
-            return f.read().splitlines()
+        with open(path, encoding='utf-8', errors='surrogateescape', newline='\n') as f:
+            return [line.rstrip('\n') for line in f]
     except OSError:
         return None
 
