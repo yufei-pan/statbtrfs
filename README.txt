@@ -61,6 +61,8 @@ Upgrading to 0.55 from 0.54:
     again on a terminal too. On EL7, btrfs-progs 4.9.1 can abort while devices are added back to back, and on a
     terminal its reply is then empty: 0.54 exited 2 on a healthy filesystem ("Could not fetch complete info for
     <mount>"), or showed one filesystem on two rows where a mount was closed to the user.
+  - btrfs is also looked for in /usr/sbin, /sbin and /usr/local/sbin, after PATH. Under cron's PATH (/usr/bin:/bin),
+    0.54 said "btrfs not found on PATH" and exited 2 where it is in one of them (EL7, SUSE, Fedora).
 
 Upgrading to 0.54 from 0.53:
   - The embedded multiCMD is now 1.83. It runs whenever the installed multiCMD is older than 1.83, missing, or

@@ -242,6 +242,31 @@ def test_main_empty_btrfs_output_with_btrfs_present_keeps_the_fetch_note(monkeyp
     assert "Could not fetch complete info for /mnt/a" in out
 
 
+def test_btrfs_in_an_sbin_folder_is_found_under_crons_path(monkeypatch, capsys, tmp_path):
+    # EL7's btrfs is /usr/sbin/btrfs, and cron's PATH is /usr/bin:/bin: up to 0.54 "btrfs not found on PATH", exit 2, every
+    # night. Real commands through the real multiCMD; a btrfs on PATH, where there is one, comes first.
+    monkeypatch.setattr(statbtrfs, "btrfs_not_found", _real_btrfs_not_found, raising=False)
+    install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_SINGLE)
+    reply = tmp_path / "reply"
+    reply.mkdir()
+    for name, lines in (("show", SHOW_SINGLE), ("stats", STATS_ZERO), ("status", SCRUB_FINISHED_OK)):
+        (reply / name).write_text("\n".join(lines) + "\n")
+    for folder in ("sbin", "bin"):
+        (tmp_path / folder).mkdir()
+        btrfs = tmp_path / folder / "btrfs"
+        btrfs.write_text(f"#!/bin/sh\necho {folder} >> {tmp_path}/ran\nexec /bin/cat {reply}/$2\n")
+        btrfs.chmod(0o755)
+    monkeypatch.setattr(statbtrfs, "SBIN_PATH", str(tmp_path / "sbin"), raising=False)
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never"])
+    for path, runs in ((tmp_path / "empty", "sbin"), (tmp_path / "bin", "bin")):
+        monkeypatch.setenv("PATH", str(path))
+        (tmp_path / "ran").write_text("")
+        code = statbtrfs.main()
+        out = capsys.readouterr().out
+        assert code == statbtrfs.EXIT_OK and "/dev/sda1" in out, out
+        assert set((tmp_path / "ran").read_text().split()) == {runs}
+
+
 def test_ctrl_c_outside_scrub_and_watch_exits_130_quietly(monkeypatch, capsys):
     # e.g. while `btrfs filesystem show` hangs on a dead mount.
     install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_SINGLE)

@@ -458,6 +458,9 @@ def execute_commands(commands):
     return [Reply(task.stdout + task.stderr, _killed_by(task.returncode)) for task in multiCMD.run_commands(
         [_as_root(command) for command in commands],quiet=True,return_object=True,max_threads=MAX_PARALLEL_COMMANDS)]
 
+# Where packages put btrfs. run() adds them to the end of PATH: cron's (/usr/bin:/bin) has none of them.
+SBIN_PATH = '/usr/sbin:/sbin:/usr/local/sbin'
+
 def btrfs_not_found():
     """Whether btrfs is missing from PATH (multiCMD's quiet=True hides its own "Command path not found"
     line). Behind the per-command sudo fallback, sudo's own PATH decides: not checked. run() asks it before any btrfs
@@ -1690,6 +1693,8 @@ def run():
     args = parser.parse_args()
     use_color = resolve_color(args.color)
     set_color(use_color)
+    # Every btrfs command is found by its name on this PATH, by sudo too where it has no secure_path.
+    os.environ['PATH'] = os.pathsep.join([os.environ.get('PATH') or os.defpath, SBIN_PATH])
     # sudo drops NO_COLOR and may give us its own pty: pass the decision on to a re-exec.
     acquire_root([f"--color={'always' if use_color else 'never'}"] + sys.argv[1:])
     screen = Screen(redraw=(args.scrub or args.watch) and sys.stdout.isatty())
