@@ -1,5 +1,6 @@
 import statbtrfs
-from fakes import SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_OLD_FINISHED_OK, SCRUB_OLD_RUNNING, SCRUB_RESUMED, SCRUB_RUNNING
+from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_OLD_FINISHED_OK, SCRUB_OLD_RUNNING, SCRUB_RESUMED, SCRUB_RUNNING,
+                   reply)
 
 
 def _fs(*mounts):
@@ -8,7 +9,7 @@ def _fs(*mounts):
 
 def _serve_scrub_status(monkeypatch, responses):
     def fake_execs(commands):
-        return [list(responses[command[-1]]) for command in commands]
+        return [reply(responses[command[-1]]) for command in commands]
 
     monkeypatch.setattr(statbtrfs, "execute_commands", fake_execs)
 

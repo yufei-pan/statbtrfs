@@ -212,12 +212,50 @@ def test_execute_commands_prefixes_sudo_and_caps_parallelism(monkeypatch, termin
 
     def fake_run_commands(cmds, **kw):
         seen["cmds"], seen["kw"] = cmds, kw
-        return [[] for _ in cmds]
+        return [types.SimpleNamespace(returncode=0, stdout=[], stderr=[]) for _ in cmds]
 
     monkeypatch.setattr(statbtrfs.multiCMD, "run_commands", fake_run_commands)
     statbtrfs.execute_commands([["btrfs", "device", "stats", "/mnt/a"]])
     assert seen["cmds"] == [_sudo(terminal) + ["btrfs", "device", "stats", "/mnt/a"]]
     assert seen["kw"]["max_threads"] == statbtrfs.MAX_PARALLEL_COMMANDS
+
+
+# Says something on both streams, then ends as told. Made non-dumpable first (Linux), so that a signal starts no core
+# handler of the machine that runs the tests.
+_ENDS = """
+import os, resource, signal, sys
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+try:
+    import ctypes
+    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
+except (ImportError, AttributeError):
+    pass
+print("out")
+sys.stdout.flush()
+sys.stderr.write("err\\n")
+sys.stderr.flush()
+if sys.argv[1].startswith("SIG"):
+    os.kill(os.getpid(), getattr(signal, sys.argv[1]))
+    signal.pause()
+sys.exit(int(sys.argv[1]))
+"""
+
+
+@pytest.mark.parametrize("end, killed", [("SIGABRT", 6), ("SIGSEGV", 11), ("SIGKILL", 9), ("0", 0), ("1", 0)])
+def test_a_reply_says_which_signal_killed_its_command(monkeypatch, end, killed):
+    # Real commands through the real multiCMD.
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
+    [reply] = statbtrfs.execute_commands([[sys.executable, "-c", _ENDS, end]])
+    assert (reply, reply.killed) == (["out", "err"], killed)
+
+
+def test_a_command_multicmd_could_not_run_was_not_killed(monkeypatch):
+    # Its Task's exit status is then -1, which is no signal there (SIGHUP is 1).
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
+    monkeypatch.setattr(statbtrfs.multiCMD, "run_commands", lambda commands, **kw: [
+        types.SimpleNamespace(returncode=-1, stdout=[], stderr=["can't start new thread"])])
+    [reply] = statbtrfs.execute_commands([["btrfs", "device", "stats", "/mnt/a"]])
+    assert (reply, reply.killed) == (["can't start new thread"], 0)
 
 
 def test_has_terminal_is_whether_dev_tty_opens_not_whether_stdin_is_one(monkeypatch):

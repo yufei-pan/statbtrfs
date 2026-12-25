@@ -2,8 +2,8 @@ import pytest
 
 import statbtrfs
 from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SUBVOL_SHOWS, CommandMap, install_command_map,
-                   install_mounts, make_show, make_stats, uuid_for)
-from test_second_read import REFUSED, SHOW_ABORT_REAL
+                   install_mounts, make_show, make_stats, reply, uuid_for)
+from test_second_read import KILLED, REFUSED, SHOW_ABORT_REAL
 
 
 def _show_map(monkeypatch, shows):
@@ -64,10 +64,10 @@ class Replies(CommandMap):
     def _lookup(self, command):
         key = self._norm(command)
         if key not in self.mapping:
-            return list(self.default)
+            return reply(self.default)
         n = self.asked[key] = self.asked.get(key, 0) + 1
         replies = self.mapping[key]
-        return list(replies[min(n, len(replies)) - 1])
+        return reply(replies[min(n, len(replies)) - 1])
 
     def show_batches(self):
         return [[command[-1] for command in commands] for kind, commands in self.calls
@@ -94,11 +94,11 @@ def test_a_discovery_with_every_filesystem_in_its_replies_is_one_batch(monkeypat
 
 @pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
 def test_a_show_abort_at_discovery_is_read_again_and_its_mount_grouped(monkeypatch, sudo):
-    # glibc's abort line is btrfs's own: read again as root and behind the per-command sudo fallback alike, the two
-    # aborts in one batch.
+    # An abort is btrfs's own, with glibc's lines in the reply or, on an EL7 terminal, none: read again as root and behind
+    # the per-command sudo fallback alike, the two aborts in one batch.
     shows = {m: [s] for m, s in SUBVOL_SHOWS.items()}
     shows["/home"] = [SHOW_ABORT_REAL, SUBVOL_SHOWS["/home"]]
-    shows["/mnt/pool"] = [SHOW_ABORT_REAL, SUBVOL_SHOWS["/mnt/pool"]]
+    shows["/mnt/pool"] = [KILLED, SUBVOL_SHOWS["/mnt/pool"]]
     assert _discover(monkeypatch, shows, sudo) == (GROUPED, [ALL, ["/home", "/mnt/pool"]])
 
 
@@ -114,10 +114,10 @@ def test_run_as_root_any_show_reply_with_no_filesystem_at_discovery_is_read_agai
 @pytest.mark.parametrize("reply", [[], REFUSED, ["ERROR: not a btrfs filesystem: /home", ""]],
                          ids=["empty", "refused", "btrfs-error"])
 def test_behind_sudo_a_show_reply_of_sudos_at_discovery_is_not_asked_again(monkeypatch, reply):
-    # Neither the filesystem nor glibc's abort line: an empty reply and sudo's refusal can't be told apart, and each
-    # refusal can count as a failed login; btrfs's own "ERROR:" line is btrfs's, but the rule does not match btrfs's
-    # error texts. One batch, and the mount on its own, as in 0.50 (for a refused or ERROR reply the poll then says "Could
-    # not fetch complete info" for it).
+    # No filesystem, and btrfs was not killed: such a reply can be sudo's refusal, and each refusal can count as a failed
+    # login; btrfs's own "ERROR:" line is btrfs's, but the rule does not match btrfs's error texts. One batch, and the
+    # mount on its own, as in 0.50 (for a refused or ERROR reply the poll then says "Could not fetch complete info" for
+    # it).
     shows = {m: [s] for m, s in SUBVOL_SHOWS.items()}
     shows["/home"] = [reply, SUBVOL_SHOWS["/home"]]
     by_uuid, batches = _discover(monkeypatch, shows, sudo=True)

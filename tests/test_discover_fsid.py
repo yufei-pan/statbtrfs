@@ -15,7 +15,7 @@ import test_cli  # at collection, so that its copy of the real btrfs_not_found i
 from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SUBVOL_SHOWS, install_command_map, install_mounts,
                    make_show, make_stats, uuid_for)
 from test_filesystems import ALL, GROUPED, Replies
-from test_second_read import REFUSED, SHOW_ABORT_REAL
+from test_second_read import KILLED, REFUSED, SHOW_ABORT_REAL
 
 real_kernel_fs_info = getattr(statbtrfs, "kernel_fs_info", None)  # conftest replaces it for the other tests
 FSIDS = {"/": uuid_for(1), "/home": uuid_for(1), "/var/log": uuid_for(1), "/mnt/pool": uuid_for(2)}
@@ -94,8 +94,16 @@ def test_the_show_of_a_mount_that_does_not_open_is_read_again_once_as_in_0_51(mo
     assert (by_uuid, batches) == (GROUPED, [["/mnt/pool", "/var/log"], ["/var/log"]])
 
 
+def test_behind_sudo_an_empty_show_that_was_killed_is_read_again_and_its_mount_grouped(monkeypatch, tmp_path):
+    # An abort on an EL7 terminal. Up to 0.54 /home stayed a filesystem of its own there: two rows for one filesystem
+    # (66 of 2,119 runs under back-to-back device adds).
+    _kernel(monkeypatch, tmp_path, {m: f for m, f in FSIDS.items() if m != "/home"}, closed=["/home"])
+    by_uuid, batches, _calls = _discover(monkeypatch, {"/home": [KILLED, SUBVOL_SHOWS["/home"]]}, sudo=True)
+    assert (by_uuid, batches) == (GROUPED, [["/home"], ["/home"]])
+
+
 def test_behind_sudo_an_empty_show_of_a_mount_that_does_not_open_is_not_asked_again(monkeypatch, tmp_path):
-    # What is left of the approved limitation: only for a mount the kernel can't be asked about.
+    # Of a command that was not killed: nothing tells such a reply from sudo's refusal.
     _kernel(monkeypatch, tmp_path, {m: f for m, f in FSIDS.items() if m != "/home"}, closed=["/home"])
     by_uuid, batches, _calls = _discover(monkeypatch, {"/home": [[], SUBVOL_SHOWS["/home"]]}, sudo=True)
     assert by_uuid == {uuid_for(1): ["/", "/var/log"], uuid_for(2): ["/mnt/pool"], None: ["/home"]}

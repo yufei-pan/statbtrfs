@@ -362,8 +362,8 @@ def acquire_root(argv):
         # glibc (EL7's 2.17) writes a program's abort, with its backtrace and memory map, to the controlling terminal
         # unless LIBC_FATAL_STDERR_ is set. btrfs-progs 4.9.1 aborts in some commands while devices are added back to
         # back: on a terminal the dump landed on the operator's screen (470 of 2,483 runs as root on a pty, measured on
-        # EL7), and the reply statbtrfs reads held none of it, so a `device stats` cut short read as whole. Set, the dump
-        # goes to stderr, into the reply, as with no terminal (0 of 2,469). sudo's env_reset drops it: root only.
+        # EL7), and the reply statbtrfs reads held none of it, so a note had no reason to quote. Set, the dump goes to
+        # stderr, into the reply, as with no terminal (0 of 2,469). sudo's env_reset drops it: root only.
         os.environ['LIBC_FATAL_STDERR_'] = '1'
         return
     sudo = shutil.which('sudo')
@@ -441,9 +441,22 @@ def _as_root(command):
 def execute_command(command):
     return multiCMD.run_command(_as_root(command),quiet=True,with_stdErr=True)
 
+class Reply(list):
+    """The lines of a command's reply. killed: the number of the signal that killed the command, or 0. The reply of a
+    killed command is cut short, whatever its lines say, and it is btrfs's behind sudo too: a sudo that refuses exits 1."""
+    def __init__(self, lines=(), killed=0):
+        super().__init__(lines)
+        self.killed = killed
+
+def _killed_by(returncode):
+    """The number of the signal that killed a command, by its exit status in multiCMD's Task, or 0. sudo ends as the
+    command it ran did: by the same signal. -1 is taken for none: multiCMD could not run the command (a death by SIGHUP
+    reads the same)."""
+    return -returncode if returncode < -1 else 0
+
 def execute_commands(commands):
-    return multiCMD.run_commands([_as_root(command) for command in commands],quiet=True,with_stdErr=True,
-                                 max_threads=MAX_PARALLEL_COMMANDS)
+    return [Reply(task.stdout + task.stderr, _killed_by(task.returncode)) for task in multiCMD.run_commands(
+        [_as_root(command) for command in commands],quiet=True,return_object=True,max_threads=MAX_PARALLEL_COMMANDS)]
 
 def btrfs_not_found():
     """Whether btrfs is missing from PATH (multiCMD's quiet=True hides its own "Command path not found"
@@ -622,7 +635,8 @@ def read_kernel_devices(fs):
 #   missing        how many devices it says are missing
 #   counters       each error counter summed over the devices that have counters ({}: none was read)
 #   no_counters    the devices kept no counters of (ENODEV, "No such device"), as device stats names them
-#   failed         device stats' own lines for a query that failed otherwise (from the kernel, none: no reading)
+#   failed         device stats' own lines for a query that failed otherwise, or that it was killed, its counters then
+#                  not every device's (from the kernel, none: no reading)
 #   counters_only  every device's counters came back, and nothing else
 #   answered       none of it can be sudo's refusal: the kernel's always (it is read as root), the commands' only where
 #                  both replies are btrfs's (command_reading); _unclear asks for a second read only then
@@ -762,7 +776,7 @@ def discover_filesystems(mounts):
     own fsid (kernel_fs_info: no btrfs command, so nothing there can abort or be refused). `btrfs filesystem show` is
     asked only for a mount the kernel can't be asked about (it does not open for this user, or what opens there is not
     btrfs), in one batch, and a reply with no filesystem in it is read again once where it is btrfs's (_show_answered:
-    as root any, behind the per-command sudo fallback one with glibc's abort line), the second reply kept: on EL7,
+    as root any, behind the per-command sudo fallback one of a btrfs that was killed), the second reply kept: on EL7,
     btrfs-progs 4.9.1 aborts in some while devices are added and removed with no pause between, and the mount would
     make a filesystem of its own, a second row and a second scrub of it. A mount whose UUID can't be read stays on its
     own (uuid None)."""
@@ -856,15 +870,14 @@ def _has_filesystem(show):
 
 def _show_answered(show):
     """Whether a `btrfs filesystem show` reply is btrfs's, so that asking for it again can't be refused: run as root, any
-    reply; behind the per-command sudo fallback, one with the filesystem in it or EL7's glibc abort line (lines btrfs
-    wrote, which sudo never does). Any other reply there is never asked again, and nothing beside it is (_unclear), as
-    each refusal of sudo can count as a failed login: sudo's refusal; an empty reply (on EL7 at a terminal glibc writes
-    its abort to the terminal), which can't be told from it; and btrfs's own "ERROR:" line, which is btrfs's but not a
-    shape this rule matches: it recognizes the two above, not btrfs's error texts, which statbtrfs does not control.
+    reply; behind the per-command sudo fallback, one with the filesystem in it or of a btrfs that was killed
+    (Reply.killed: EL7's btrfs-progs 4.9.1 aborts). Any other reply there is never asked again, and nothing beside it is
+    (_unclear), as each refusal of sudo can count as a failed login: sudo's refusal, and btrfs's own "ERROR:" line, which
+    exits 1 as a refusal does and which this rule does not tell by btrfs's texts, as statbtrfs does not control them.
     One with no filesystem in it that is btrfs's is read again once, at discovery (discover_filesystems, which asks show
     only for a mount the kernel can't be asked about) and in each read (poll_filesystems: as root only for a filesystem
     no mount of which the kernel can be asked about; behind the per-command sudo fallback, always)."""
-    return not USE_SUDO or _has_filesystem(show) or any(_ABORT_RX.match(line) for line in show)
+    return not USE_SUDO or _has_filesystem(show) or show.killed != 0
 
 def format_device_path(device_path, missing):
     """The Path cell: the devices shown, then how many are missing (alone where none is shown)."""
@@ -896,10 +909,9 @@ def parse_device_stats(stats):
 _STATS_ENODEV_RX = re.compile(r'^ERROR: device stats ioctl failed on (.*): No such device\s*$')
 _STATS_FAILED_RX = re.compile(r'^ERROR: device stats ioctl failed on .+')
 # glibc's abort line of EL7's btrfs-progs 4.9.1 (`*** Error in `btrfs': corrupted size vs. prev_size: ...`), in a `device
-# stats` or a `filesystem show` reply: a line the btrfs process wrote, which sudo never does. It only decides whether a
-# reply is read once more and which line a note quotes, so a prefix test is enough. With a controlling terminal, EL7's
-# glibc writes it to /dev/tty instead, unless LIBC_FATAL_STDERR_ is set (acquire_root sets it as root; sudo drops it):
-# behind the per-command sudo fallback on a terminal, such a reply has no line btrfs wrote.
+# stats` or a `filesystem show` reply. It only decides which line a note quotes (_said), so a prefix test is enough;
+# that btrfs was killed is Reply.killed. With a controlling terminal, EL7's glibc writes it to /dev/tty instead, unless
+# LIBC_FATAL_STDERR_ is set (acquire_root sets it as root; sudo drops it).
 _ABORT_RX = re.compile(r"^\*\*\* Error in `btrfs'")
 
 def parse_stats_enodev(stats):
@@ -915,18 +927,18 @@ def command_reading(show, stats):
     """The Reading of a filesystem from its `btrfs filesystem show` and `btrfs device stats` replies: behind the
     per-command sudo fallback every filesystem's, as root the one no mount of which the kernel can be asked about.
     answered: both replies are btrfs's. Behind the fallback a reply with no line of btrfs's can be sudo's refusal, and
-    each refusal can count as a failed login: a show reply is btrfs's with the filesystem in it or EL7's glibc abort
-    line (_show_answered), a device stats reply with a counter, its own line for a failed query or that abort line.
-    Run as root, every reply is btrfs's (btrfs-progs 4.9.1's abort can leave glibc's lines only: acquire_root has glibc
-    write them to stderr, into the reply, not to a terminal)."""
+    each refusal can count as a failed login: a show reply is btrfs's with the filesystem in it or of a btrfs that was
+    killed (_show_answered), a device stats reply with a counter, its own line for a failed query or of a btrfs that was
+    killed. Run as root, every reply is btrfs's. A device stats that was killed is a failed read, whatever counters it
+    printed before: it may lack devices."""
     _uuid, used, paths, missing = parse_show_info(show)
     lines = [line for line in stats if line.strip()]
-    failed = parse_stats_failures(stats)
-    answered = _show_answered(show) and (not USE_SUDO or any(
-        _STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line) or _ABORT_RX.match(line) for line in lines))
+    failed = [_said(stats)] if stats.killed else parse_stats_failures(stats)
+    answered = _show_answered(show) and (not USE_SUDO or stats.killed != 0 or any(
+        _STATS_COUNTER_RX.match(line) or _STATS_FAILED_RX.match(line) for line in lines))
+    counters_only = bool(lines) and not failed and all(_STATS_COUNTER_RX.match(line) for line in lines)
     return Reading(_has_filesystem(show), used, paths, missing, parse_device_stats(stats), parse_stats_enodev(stats),
-                   failed, bool(lines) and all(_STATS_COUNTER_RX.match(line) for line in lines), answered,
-                   _said(show), _said(failed or stats))
+                   failed, counters_only, answered, _said(show), _last_line(failed) or _said(stats))
 
 def color_error_count(error_count):
     if int(error_count) == 0:
@@ -1220,10 +1232,11 @@ def _last_line(reply):
     return next((line.strip() for line in reversed(reply) if line.strip()), None)
 
 def _said(reply):
-    """The reason of a reply that could not be read, or None for an empty reply: its last line, but where EL7's
-    btrfs-progs 4.9.1 aborted, glibc's abort line ("*** Error in `btrfs': ...", the first of them), as the last line is
-    then a row of glibc's memory map."""
-    return next((line.strip() for line in reply if _ABORT_RX.match(line)), None) or _last_line(reply)
+    """The reason of a reply that could not be read, or None for an empty reply: its last line, but where btrfs was
+    killed, that (its last line is then whatever it printed before), or glibc's abort line of EL7's btrfs-progs 4.9.1
+    ("*** Error in `btrfs': ...", the first of them) where the reply has it."""
+    return (next((line.strip() for line in reply if _ABORT_RX.match(line)), None)
+            or (f"btrfs was killed by signal {reply.killed}" if reply.killed else _last_line(reply)))
 
 def _because(said):
     """': <said>' for a note about what could not be read, or '' where nothing was said."""

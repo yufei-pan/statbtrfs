@@ -52,6 +52,16 @@ Known limitations (see docs/limitations.md):
     statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
     returns (0.52 took as long to print its table, but a signal ended it within seconds).
 
+Upgrading to 0.55 from 0.54:
+  - A `btrfs device stats` that was killed (it aborted, crashed, or was killed for want of memory) after it printed
+    some counters no longer reads as whole. It is read again once, and one killed again is "Could not read the device
+    stats of <mount>: btrfs was killed by signal 6", exit 2 (1 beside a problem), where 0.54 could exit 0. Run as
+    root, statbtrfs asks the kernel, not btrfs, wherever it can.
+  - Behind the per-command sudo fallback, a `btrfs filesystem show` or `btrfs device stats` that was killed is read
+    again on a terminal too. On EL7, btrfs-progs 4.9.1 can abort while devices are added back to back, and on a
+    terminal its reply is then empty: 0.54 exited 2 on a healthy filesystem ("Could not fetch complete info for
+    <mount>"), or showed one filesystem on two rows where a mount was closed to the user.
+
 Upgrading to 0.54 from 0.53:
   - The embedded multiCMD is now 1.83. It runs whenever the installed multiCMD is older than 1.83, missing, or
     fails to import. At ordinary open-file limits, reports and exit codes do not change.

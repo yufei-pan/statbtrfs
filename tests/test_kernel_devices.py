@@ -22,7 +22,7 @@ import os
 import pytest
 
 import statbtrfs
-from fakes import SCRUB_NEVER, install_mounts
+from fakes import SCRUB_NEVER, install_mounts, reply
 
 real_kernel_devices = statbtrfs.kernel_devices
 real_kernel_fs_info = getattr(statbtrfs, "kernel_fs_info", None)  # conftest replaces both for the other tests
@@ -124,7 +124,7 @@ def _run_polls(monkeypatch, capsys, polls, color="never", scrub=SCRUB_NEVER):
         show, stats, _ = poll()
         replies = {("btrfs", "filesystem", "show", "/mnt/a"): show, ("btrfs", "device", "stats", "/mnt/a"): stats,
                    ("btrfs", "scrub", "status", "/mnt/a"): scrub}
-        return [list(replies[tuple(command)]) for command in commands]
+        return [reply(replies[tuple(command)]) for command in commands]
 
     monkeypatch.setattr(statbtrfs, "execute_commands", execute_commands)
     monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: poll()[2])

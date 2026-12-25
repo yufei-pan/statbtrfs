@@ -331,6 +331,11 @@ SUBVOL_SHOWS = {
 }
 
 
+def reply(lines):
+    """lines as execute_commands gives them: a Reply, killed where lines are one of a killed command."""
+    return statbtrfs.Reply(lines, getattr(lines, "killed", 0))
+
+
 class CommandMap:
     """Stub for execute_command / execute_commands, and the scrub cancel: its reply by the same lookup, and its exit
     code from ``returncodes`` ({command: exit code}, 0 for any other)."""
@@ -350,9 +355,7 @@ class CommandMap:
 
     def _lookup(self, command):
         key = self._norm(command)
-        if key in self.mapping:
-            return list(self.mapping[key])
-        return list(self.default)
+        return reply(self.mapping.get(key, self.default))
 
     def execute_command(self, command):
         self.calls.append(("cmd", list(command)))
@@ -454,7 +457,7 @@ class FakeBtrfs:
         return self.execute_commands([command])[0]
 
     def execute_commands(self, commands):
-        out = [self._answer(c) for c in commands]
+        out = [reply(self._answer(c)) for c in commands]
         if any(c[:3] == ["btrfs", "scrub", "status"] for c in commands):
             self.status_polls += 1
             for m in [m for m, s in self.state.items() if s == "running"]:

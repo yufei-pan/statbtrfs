@@ -33,7 +33,7 @@ def _run_with_gone_reader(execute):
 
 
 def test_closed_pipe_exits_quietly_with_141():
-    code, err = _run_with_gone_reader("lambda commands: [[] for _ in commands]")
+    code, err = _run_with_gone_reader("lambda commands: [statbtrfs.Reply() for _ in commands]")
     assert err == b""  # no traceback, and no second error from the exit-time flush
     assert code == statbtrfs.EXIT_PIPE_CLOSED == 141
 
