@@ -1384,14 +1384,14 @@ def run_detached(command):
         # Python 3.6 to 3.10 have no process_group: the child calls setpgrp before exec. preexec_fn is unsafe where
         # other threads run, and none does while -s starts a scrub.
         group = {'preexec_fn': os.setpgrp}
-    with tempfile.TemporaryFile() as output:
-        try:
+    try:
+        with tempfile.TemporaryFile() as output:
             returncode = subprocess.call(command, stdin=subprocess.DEVNULL, stdout=output,
                                          stderr=subprocess.STDOUT, **group)
-        except OSError as e:
-            return 127, str(e)
-        output.seek(0)
-        return returncode, output.read().decode('utf-8', 'replace').strip()
+            output.seek(0)
+            return returncode, output.read().decode('utf-8', 'replace').strip()
+    except OSError as e:  # sudo or btrfs not there, or no folder to write the output to (a full or read-only root)
+        return 127, str(e)
 
 def is_read_only(mount):
     """Whether mount is mounted read-only. There btrfs aborts a read-write scrub at once, start and resume alike

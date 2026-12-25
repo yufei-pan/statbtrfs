@@ -1,4 +1,5 @@
 """-s orchestration (#7): starting scrubs, -m / lockout, failures, summary and Ctrl-C."""
+import errno
 import os
 import signal
 import sys
@@ -28,6 +29,7 @@ from fakes import (
 
 # The unguarded function (conftest wraps statbtrfs.run_detached to block real btrfs commands).
 run_detached = statbtrfs.run_detached
+start_scrub = statbtrfs.start_scrub
 
 
 def _run(monkeypatch, argv):
@@ -81,6 +83,24 @@ def test_exec_failure_is_a_failed_start_not_a_crash(monkeypatch):
     state, message = statbtrfs.start_scrub("/mnt/a")
     assert state == "failed"
     assert "Resource temporarily unavailable" in message
+
+
+def test_a_scrub_that_cannot_be_started_for_want_of_a_temporary_folder_is_said_and_the_run_goes_on(monkeypatch, capsys):
+    # A full or read-only root with no tmpfs on /tmp: up to 0.54 a traceback at the first filesystem, and the rest unread.
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b"]).install(monkeypatch, statbtrfs)
+    monkeypatch.setattr(statbtrfs, "start_scrub", start_scrub)
+    monkeypatch.setattr(statbtrfs, "run_detached", run_detached)
+    said = "No usable temporary directory found in ['/tmp', '/var/tmp', '/usr/tmp', '/']"
+
+    def no_folder():
+        raise FileNotFoundError(errno.ENOENT, said)
+    monkeypatch.setattr(statbtrfs.tempfile, "TemporaryFile", no_folder)
+    monkeypatch.setattr(statbtrfs.subprocess, "call", lambda *a, **k: pytest.fail("nothing runs"))
+    assert _run(monkeypatch, ["-s", "--color", "never"]) == statbtrfs.EXIT_FAILURE
+    out = capsys.readouterr().out
+    for mount in ("/mnt/a", "/mnt/b"):
+        assert f"Could not start scrub on {mount}: [Errno 2] {said}" in out
+    assert fake.state == {"/mnt/a": "never", "/mnt/b": "never"}, fake.state
 
 
 @pytest.mark.parametrize("use_sudo, terminal, plain, prefix, own_group", [
