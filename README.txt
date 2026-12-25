@@ -6,8 +6,9 @@ usage: statbtrfs [-h] [-s | -w] [-i INTERVAL] [-m MAX_SCRUB_COUNT]
 Check Btrfs filesystem status.
 
 positional arguments:
-  pattern               Mount points, each for its filesystem alone; other paths, for every btrfs mount below
-                        them; or patterns, for every one they are found in. Default="*"
+  pattern               Mount points, each for its filesystem alone; other paths that exist, for every btrfs
+                        mount below them; anything else is a pattern, for every btrfs mount it is found in.
+                        Default="*"
 
 options:
   -h, --help            show this help message and exit
@@ -56,10 +57,11 @@ Known limitations (see docs/limitations.md):
 
 Upgrading to 0.55 from 0.54:
   Look at your cron jobs and scripts first: these change what a run selects, or its exit code.
-  - A path selects by name, no longer as a substring: a btrfs mount point (`/mnt/pool1`, `/mnt/pool1/`, `/`) its own
-    filesystem alone, any other path the btrfs mounts below it. `statbtrfs -s /` scrubs the root filesystem only (0.54:
-    every pool); `/mnt/pool1` no longer takes /mnt/pool10, mounted or not; `/mnt/pool` no longer takes /mnt/pool1: write
-    '/mnt/pool*'. A word (`pool`) or a quoted glob is found anywhere in a mount point, as before.
+  - A path that exists selects by name, no longer as a substring: a btrfs mount point (`/mnt/pool1`, `/mnt/pool1/`, `/`)
+    its own filesystem alone, any other the btrfs mounts below it. `statbtrfs -s /` scrubs the root filesystem only
+    (0.54: every pool), and `/mnt/pool1` no longer takes /mnt/pool10, mounted or not, while its folder is there. A path
+    that does not exist (`/mnt/pool`, written for pool1 to pool9), a word (`pool`) or a quoted glob is found anywhere in
+    a mount point, as before. Where a folder /mnt/pool is there too, write '/mnt/pool*'.
   - A pattern that matches no btrfs mount is named, "Not checked: no btrfs mount matches backup.", and the exit code is 2
     (1 beside a problem): 0.54 exited 0 where another pattern matched. A shell's /mnt/* names every folder there: quote it.
   - -s exits 2 where btrfs can't record the scrub (/var/lib/btrfs full or read-only; a tmpfs mounted there is enough):

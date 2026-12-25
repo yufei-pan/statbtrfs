@@ -502,3 +502,18 @@ def test_a_pattern_that_matches_no_mount_is_named_and_not_healthy(monkeypatch, c
     out = capsys.readouterr().out.splitlines()
     assert out.count("Not checked: no btrfs mount matches backup.") == notes
     assert not notes or out[-1] == "Not checked: no btrfs mount matches backup."
+
+
+@pytest.mark.parametrize("there, code, rows", [
+    (False, statbtrfs.EXIT_OK, ["/mnt/pool1", "/mnt/pool2"]),  # the beginning of their names, as since the first version
+    (True, statbtrfs.EXIT_FAILURE, []),  # a folder of that name: what is mounted below it is asked for, and nothing is
+], ids=["nothing-there", "a-folder"])
+def test_the_beginning_of_mount_names_selects_them_where_nothing_is_there(monkeypatch, capsys, there, code, rows):
+    FakeBtrfs(["/mnt/pool1", "/mnt/pool2"], finished=["/mnt/pool1", "/mnt/pool2"]).install(monkeypatch, statbtrfs)
+    lexists = statbtrfs.os.path.lexists
+    monkeypatch.setattr(statbtrfs.os.path, "lexists", lambda path: there if path == "/mnt/pool" else lexists(path))
+    shown = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",
+                        lambda table, header=None, **k: shown.extend(row[0] for row in table) or "TABLE")
+    assert _run(monkeypatch, ["/mnt/pool", "--color", "never"], table=False) == code, capsys.readouterr().out
+    assert shown == rows

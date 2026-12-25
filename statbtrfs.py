@@ -852,9 +852,10 @@ def discover_filesystems(mounts):
 
 def select_filesystems(filesystems, patterns):
     """Filesystems that any pattern selects; all if no patterns. A path (a slash at its end aside) that is a btrfs mount point
-    selects that filesystem alone (`/`: the root's, none where it is not btrfs), and any other path the filesystems mounted
-    below it, not a neighbour (/mnt/pool10 for a /mnt/pool1 that is not mounted). Any other pattern selects each filesystem
-    it matches a mountpoint of (substring glob)."""
+    selects that filesystem alone (`/`: the root's, none where it is not btrfs). Any other path without `*`, `?` or `[` that
+    something is there under names that place: it selects the filesystems mounted below it, not a neighbour (/mnt/pool10
+    for a /mnt/pool1 that is not mounted). Anything else, a path that is not there too (`/mnt/pool` for pool1 to pool9),
+    selects each filesystem it matches a mountpoint of (substring glob)."""
     if not patterns:
         return list(filesystems)
     mounts = {'/'}.union(*(fs['mounts'] for fs in filesystems))
@@ -862,7 +863,7 @@ def select_filesystems(filesystems, patterns):
         path = pattern.rstrip('/') or pattern
         if path in mounts:
             return path in fs['mounts']
-        if path.startswith('/') and not any(c in path for c in '*?['):
+        if path.startswith('/') and not any(c in path for c in '*?[') and os.path.lexists(path):
             return any(m.startswith(path + '/') for m in fs['mounts'])
         end = '/' if pattern.endswith('/') else ''  # `pool/`, as completion writes it: `?` would match it elsewhere
         return bool(fnmatch.filter([m + end for m in fs['mounts']], f'*{pattern}*'))
@@ -1749,8 +1750,9 @@ def build_parser():
     parser.add_argument("--scrub_command_lockout", dest="scrub_command_lockout", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--color", choices=["auto", "always", "never"], default="auto",
                         help="Colour output: auto (default) on a terminal unless NO_COLOR is set")
-    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone; other paths, for '
-                        'every btrfs mount below them; or patterns, for every one they are found in. Default="*"')
+    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone; other paths that exist, '
+                        'for every btrfs mount below them; anything else is a pattern, for every btrfs mount it is found '
+                        'in. Default="*"')
     parser.add_argument('-V', '--version', action='version', version=f"%(prog)s {version} stat btrfs by pan@zopyr.us")
     return parser
 

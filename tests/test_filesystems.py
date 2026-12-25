@@ -62,16 +62,35 @@ def test_select_filesystems_matches_any_mountpoint():
     (["/mnt/*"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
     (["/mnt"], ["/mnt/pool1", "/mnt/pool10"]),  # a path that is no btrfs mount: what is mounted below it
     (["/mnt/"], ["/mnt/pool1", "/mnt/pool10"]),
-    (["/srv/mnt/pool1"], []),  # not mounted: not its neighbour, which up to 0.54 was checked and scrubbed for it
+    (["/srv/mnt/pool1"], []),  # its folder, nothing mounted there: not its neighbour, which up to 0.54 was scrubbed for it
     (["/srv/mnt/pool1/"], []),
+    (["/mnt/pool"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),  # nothing there: the beginning of names, as ever
     (["/mnt/pool10", "old"], ["/mnt/pool10", "/srv/mnt/pool1-old"]),
     (["*"], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
     ([""], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
 ], ids=" ".join)
-def test_a_pattern_that_is_a_mount_point_selects_its_filesystem_alone(patterns, selected):
+def test_a_pattern_that_is_a_mount_point_selects_its_filesystem_alone(monkeypatch, patterns, selected):
+    there = {"/", "/mnt", "/srv/mnt/pool1"}  # beside the mount points; never what this host has under /mnt
+    monkeypatch.setattr(statbtrfs.os.path, "lexists", there.__contains__)
     filesystems = [{"uuid": None, "mounts": mounts} for mounts in
                    (["/", "/home"], ["/mnt/pool1"], ["/mnt/pool10"], ["/srv/mnt/pool1-old"])]
     assert [fs["mounts"][0] for fs in statbtrfs.select_filesystems(filesystems, patterns)] == selected
+
+
+def test_whether_something_is_there_under_a_path_is_asked_of_the_disk(tmp_path_factory):
+    # No fake: the folder a mount that did not come up leaves behind is there, the beginning of several names is not.
+    top = tmp_path_factory.mktemp("m")
+    (top / "pool1").mkdir()
+    (top / "pool3").symlink_to(top / "gone")  # a link with no target is still something there under the name
+    filesystems = [{"uuid": None, "mounts": [f"{top}/{name}"]} for name in ("pool10", "pool30")]
+
+    def selected(name):
+        chosen = statbtrfs.select_filesystems(filesystems, [f"{top}/{name}"])
+        return [fs["mounts"][0].rsplit("/", 1)[1] for fs in chosen]
+
+    assert selected("pool") == ["pool10", "pool30"]
+    assert selected("pool1") == selected("pool1/") == []  # up to 0.54 pool10
+    assert selected("pool3") == []  # up to 0.54 pool30
 
 
 def test_the_root_selects_nothing_where_it_is_not_btrfs():
