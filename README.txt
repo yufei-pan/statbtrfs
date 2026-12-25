@@ -72,6 +72,9 @@ Upgrading to 0.55 from 0.54:
     every pool, `/mnt/pool1` took /mnt/pool10 too, and `/mnt/pool1/` found nothing. Any other pattern is as before.
   - A filesystem whose mount point has white space other than a space in its name (a no-break or a wide one, from a
     label) has its row, its check and its scrub. 0.54 left it out without a word.
+  - Names are shown on one line: a line break, or any other character of a mount point that is not printable, is
+    written as \n, \x1b or \udcff. In 0.54 a line break split the table, and a name that is not UTF-8 ended the run in
+    a traceback.
   - A table that goes to a pipe or a file is no longer cut to the width of the terminal the command was typed in:
     `statbtrfs | grep` searches all of it, and `statbtrfs | less` shows long lines.
 

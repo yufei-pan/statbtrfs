@@ -452,3 +452,27 @@ def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, whole):
         os.close(slave)
     assert done.returncode == 0 and b"mount" in out, done.stderr
     assert (b"path" * 20 + b"END" in out) is whole
+
+
+# As /proc/self/mounts has them: a line break, an escape sequence and a byte that is not UTF-8.
+ODD_NAMES = {r"/mnt/two\012lines": r"/mnt/two\nlines", "/mnt/\x1b[2Jcleared": r"/mnt/\x1b[2Jcleared",
+             "/mnt/caf\udce9": r"/mnt/caf\udce9"}
+
+
+@pytest.mark.parametrize("argv", [[], ["-s", "-i", "1", "--scrub-command-lockout", "0"]], ids=["table", "scrub"])
+@pytest.mark.parametrize("line, shown", sorted(ODD_NAMES.items()), ids=["escape", "not-utf-8", "line-break"])
+def test_a_name_is_shown_on_one_line_whatever_it_holds(monkeypatch, capsys, line, shown, argv):
+    # Up to 0.54 a line break split the table and the notes, and a name that is not UTF-8 ended the run in a traceback.
+    mount = statbtrfs.parse_proc_mounts([f"/dev/sdx {line} btrfs rw 0 0"])[0]
+    fake = FakeBtrfs([mount], polls=1, errors=[mount]).install(monkeypatch, statbtrfs)
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",
+                        lambda rows, header=None, **k: "\n".join("|".join(row) for row in rows))
+    commands = []
+    execute = fake.execute_commands
+    monkeypatch.setattr(statbtrfs, "execute_commands", lambda given: commands.extend(given) or execute(given))
+    assert _run(monkeypatch, argv + ["--color", "always"], table=False) in (statbtrfs.EXIT_OK, statbtrfs.EXIT_PROBLEMS)
+    out = capsys.readouterr().out
+    out.encode("utf-8")  # as a terminal takes it
+    assert shown in out and mount not in out
+    assert all(line.isprintable() for line in statbtrfs._COLOR_RX.sub("", out).split("\n")), out
+    assert {command[-1] for command in commands} == {mount}  # btrfs gets the name itself

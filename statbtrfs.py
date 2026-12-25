@@ -308,6 +308,15 @@ def set_color(enabled):
     global RED, GREEN, YELLOW, RESET
     RED, GREEN, YELLOW, RESET = _ANSI_COLORS if enabled else ("",) * 4
 
+_COLOR_RX = re.compile('(' + '|'.join(map(re.escape, _ANSI_COLORS)) + ')')
+
+def one_line(text):
+    """text as it is printed: a message, a note or a cell, on one line. A mount point may hold any byte but a zero: each
+    character that is not printable (a line break, one that is not UTF-8) is written as \\n, \\x1b or \\udcff. The colours
+    stay."""
+    return ''.join(part if i % 2 else ''.join(c if c.isprintable() else c.encode('unicode_escape').decode() for c in part)
+                   for i, part in enumerate(_COLOR_RX.split(text)))
+
 CLEAR_SCREEN = "\033[H\033[J"
 EVENT_LINES = 10
 
@@ -320,6 +329,7 @@ class Screen:
         self.events = []
 
     def event(self, message):
+        message = one_line(message)
         if self.redraw:
             self.events = (self.events + [message])[-EVENT_LINES:]
         else:
@@ -332,7 +342,7 @@ class Screen:
         self.events = []
 
     def show(self, table, notes=()):
-        lines = list(notes)
+        lines = [one_line(note) for note in notes]
         if not self.redraw:
             print("\n".join([table] + lines))
             return
@@ -1243,7 +1253,8 @@ TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot"
 def status_table(rows):
     """The table of Status.rows, cut to the width of the terminal it goes to, and whole in a pipe or a file (multiCMD
     would take stdin's width there: `statbtrfs | grep` in a narrow terminal then missed what was cut)."""
-    return multiCMD.pretty_format_table(rows, header=TABLE_HEADER, full=not sys.stdout.isatty())
+    return multiCMD.pretty_format_table([[one_line(str(cell)) for cell in row] for row in rows], header=TABLE_HEADER,
+                                        full=not sys.stdout.isatty())
 
 Status = namedtuple('Status', 'rows running problems failures notes scrubs')
 
@@ -1579,15 +1590,15 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
     for fs in filesystems:
         mount = fs['mounts'][0]
         if mount in failed:
-            print(f"  {mount}: {RED}failed to start: {failed[mount]}{RESET}")
+            print(one_line(f"  {mount}: {RED}failed to start: {failed[mount]}{RESET}"))
         else:
             prefix = "was already running; " if mount in adopted else ""
-            print(f"  {mount}: {prefix}{describe_scrub(status.scrubs.get(mount))}")
+            print(one_line(f"  {mount}: {prefix}{describe_scrub(status.scrubs.get(mount))}"))
     for mount in attention:
         if mount in skipped.problems:
-            print(f"  {mount}: {RED}skipped by -d, but it has a problem: see the table above{RESET}")
+            print(one_line(f"  {mount}: {RED}skipped by -d, but it has a problem: see the table above{RESET}"))
         else:
-            print(f"  {mount}: {YELLOW}skipped by -d, but it could not be checked: see the notes above{RESET}")
+            print(one_line(f"  {mount}: {YELLOW}skipped by -d, but it could not be checked: see the notes above{RESET}"))
     return code
 
 def watch_filesystems(filesystems, args, screen, skipped=None, skipped_filesystems=()):
@@ -1625,11 +1636,11 @@ def scrub_interrupted(started, adopted, running, queue, via):
     print()
     print(f"{YELLOW}Interrupted.{RESET}")
     if ours:
-        print(f"Still running (started by this run): {', '.join(ours)}")
+        print(one_line(f"Still running (started by this run): {', '.join(ours)}"))
     if elsewhere:
-        print(f"Still running (started elsewhere): {', '.join(elsewhere)}")
+        print(one_line(f"Still running (started elsewhere): {', '.join(elsewhere)}"))
     if queue:
-        print(f"Never started: {', '.join(fs['mounts'][0] for fs in queue)}")
+        print(one_line(f"Never started: {', '.join(fs['mounts'][0] for fs in queue)}"))
     if ours and _stdin_is_terminal() and sys.stdout.isatty():
         noun = "scrub" if len(ours) == 1 else "scrubs"
         try:
@@ -1641,11 +1652,11 @@ def scrub_interrupted(started, adopted, running, queue, via):
             for mount in ours:
                 failed = cancel_scrub(mount)
                 if failed:
-                    print(f"{RED}Could not cancel the scrub on {mount}: {failed.rstrip('.')}.{RESET} "
-                          f"See where it stands with `btrfs scrub status {mount}`.")
+                    print(one_line(f"{RED}Could not cancel the scrub on {mount}: {failed.rstrip('.')}.{RESET} "
+                          f"See where it stands with `btrfs scrub status {mount}`."))
                 else:
-                    print(f"Cancelled scrub on {mount}: it keeps its progress, continue it with "
-                          f"`{' '.join(scrub_command('resume', via[mount]))}`.")
+                    print(one_line(f"Cancelled scrub on {mount}: it keeps its progress, continue it with "
+                          f"`{' '.join(scrub_command('resume', via[mount]))}`."))
             return EXIT_INTERRUPTED
     if ours or elsewhere:
         print("Scrubs keep running in the background. Stop one with `btrfs scrub cancel <mount>`; "
