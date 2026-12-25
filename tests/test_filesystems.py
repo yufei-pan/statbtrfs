@@ -1,3 +1,6 @@
+import errno
+import os
+
 import pytest
 
 import statbtrfs
@@ -65,13 +68,17 @@ def test_select_filesystems_matches_any_mountpoint():
     (["/srv/mnt/pool1"], []),  # its folder, nothing mounted there: not its neighbour, which up to 0.54 was scrubbed for it
     (["/srv/mnt/pool1/"], []),
     (["/mnt/pool"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),  # nothing there: the beginning of names, as ever
+    (["/pool1"], ["/mnt/pool1"]),  # a link to a mount point, named as it is: up to 0.54 found as a part of its name
+    (["/srv/mnt"], ["/mnt/pool1", "/mnt/pool10"]),  # a link to a folder that holds mounts
     (["/mnt/pool10", "old"], ["/mnt/pool10", "/srv/mnt/pool1-old"]),
     (["*"], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
     ([""], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
 ], ids=" ".join)
 def test_a_pattern_that_is_a_mount_point_selects_its_filesystem_alone(monkeypatch, patterns, selected):
-    there = {"/", "/mnt", "/srv/mnt/pool1"}  # beside the mount points; never what this host has under /mnt
-    monkeypatch.setattr(statbtrfs.os.path, "lexists", there.__contains__)
+    # What is there beside the mount points, and where a link leads; never what this host has under /mnt. "pool1": the folder
+    # statbtrfs runs in can hold one, and a word is no path.
+    there = {"/mnt": "/mnt", "/srv/mnt/pool1": "/srv/mnt/pool1", "pool1": "pool1", "/pool1": "/mnt/pool1", "/srv/mnt": "/mnt"}
+    monkeypatch.setattr(statbtrfs, "place_named", there.get)
     filesystems = [{"uuid": None, "mounts": mounts} for mounts in
                    (["/", "/home"], ["/mnt/pool1"], ["/mnt/pool10"], ["/srv/mnt/pool1-old"])]
     assert [fs["mounts"][0] for fs in statbtrfs.select_filesystems(filesystems, patterns)] == selected
@@ -91,6 +98,38 @@ def test_whether_something_is_there_under_a_path_is_asked_of_the_disk(tmp_path_f
     assert selected("pool") == ["pool10", "pool30"]
     assert selected("pool1") == selected("pool1/") == []  # up to 0.54 pool10
     assert selected("pool3") == []  # up to 0.54 pool30
+
+    # /data, a link to /mnt/data: the mount's name ends as the link's does, so up to 0.54 its place was found by its name.
+    top = os.path.realpath(str(top))
+    os.makedirs(f"{top}/mnt{top}/data")
+    os.symlink(f"{top}/mnt{top}/data", f"{top}/data")
+    filesystems = [{"uuid": None, "mounts": [f"{top}/mnt{top}/{name}"]} for name in ("data", "data2")]
+    for pattern in (f"{top}/data", f"{top}/data/"):
+        assert statbtrfs.select_filesystems(filesystems, [pattern]) == filesystems[:1]
+
+
+@pytest.mark.parametrize("error, selected", [
+    (errno.ENOENT, ["/srv/closed/pool10"]), (errno.ENOTDIR, ["/srv/closed/pool10"]),
+    (errno.EACCES, []),  # mode 700, root's: only root could say that nothing is there, so no neighbour is taken for it
+], ids=["ENOENT", "ENOTDIR", "EACCES"])
+def test_a_path_this_user_may_not_look_at_is_no_beginning_of_names(monkeypatch, error, selected):
+    lstat = os.lstat
+
+    def fails(path, *a, **k):
+        if str(path).startswith("/srv/closed/"):
+            raise OSError(error, os.strerror(error))
+        return lstat(path, *a, **k)
+    monkeypatch.setattr(statbtrfs.os, "lstat", fails)
+    filesystems = [{"uuid": None, "mounts": ["/srv/closed/pool10"]}]
+    assert [fs["mounts"][0] for fs in statbtrfs.select_filesystems(filesystems, ["/srv/closed/pool1"])] == selected
+    assert statbtrfs.select_filesystems(filesystems, ["/srv/closed/pool1*"]) == filesystems  # a quoted glob is never a name
+
+
+def test_the_disk_is_not_asked_about_a_path_that_names_no_btrfs_mount(monkeypatch):
+    # A shell's /mnt/* names the mount point of an NFS server that is gone too, and asking about it does not return.
+    monkeypatch.setattr(statbtrfs, "place_named", lambda path: pytest.fail("asked about " + path))
+    filesystems = [{"uuid": None, "mounts": ["/mnt/pool1"]}]
+    assert statbtrfs.select_filesystems(filesystems, ["/mnt/nfs", "/mnt/pool1"]) == filesystems
 
 
 def test_the_root_selects_nothing_where_it_is_not_btrfs():

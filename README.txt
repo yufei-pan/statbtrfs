@@ -6,9 +6,9 @@ usage: statbtrfs [-h] [-s | -w] [-i INTERVAL] [-m MAX_SCRUB_COUNT]
 Check Btrfs filesystem status.
 
 positional arguments:
-  pattern               Mount points, each for its filesystem alone; other paths that exist, for every btrfs
-                        mount below them; anything else is a pattern, for every btrfs mount it is found in.
-                        Default="*"
+  pattern               Mount points, each for its filesystem alone; other full paths that exist, for every
+                        btrfs mount below them; anything else is a pattern, for every btrfs mount it is found
+                        in. Default="*"
 
 options:
   -h, --help            show this help message and exit
@@ -37,8 +37,9 @@ asked whether it was forced read-only, no root); 130 interrupted; 141 the reader
 (| head).
 
 Known limitations (see docs/limitations.md):
-  - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs that your PATH has and sudo's lacks
-    shows as "Could not fetch complete info for <mount>: sudo: a password is required", with no word of btrfs.
+  - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs that your PATH or an sbin folder has and
+    sudo's PATH lacks shows as "Could not fetch complete info for <mount>: sudo: a password is required", with no word of
+    btrfs.
   - On a terminal, the status and cancel commands and the scrub start run through `sudo -n`, so a sudo that signs
     in with no question (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch
     complete info", "Could not start scrub".
@@ -57,30 +58,39 @@ Known limitations (see docs/limitations.md):
 
 Upgrading to 0.55 from 0.54:
   Look at your cron jobs and scripts first: these change what a run selects, or its exit code.
-  - A path that exists selects by name, no longer as a substring: a btrfs mount point (`/mnt/pool1`, `/mnt/pool1/`, `/`)
-    its own filesystem alone, any other the btrfs mounts below it. `statbtrfs -s /` scrubs the root filesystem only
-    (0.54: every pool), and `/mnt/pool1` no longer takes /mnt/pool10, mounted or not, while its folder is there. A path
-    that does not exist (`/mnt/pool`, written for pool1 to pool9), a word (`pool`) or a quoted glob is found anywhere in
-    a mount point, as before. Where a folder /mnt/pool is there too, write '/mnt/pool*'.
+  - A full path that exists selects by place, no longer as a part of a name. A btrfs mount point (`/mnt/pool1`,
+    `/mnt/pool1/`, or `/data` where that is a link to /mnt/data) selects its filesystem alone: `/mnt/pool1` no longer takes
+    /mnt/pool10, mounted or not, while its folder is there. `/` selects the root filesystem, and nothing (exit 2) where that
+    is not btrfs: 0.54 took it for every pool, and so did `-s /`; give no pattern for that. Any other selects the btrfs
+    mounts below it.
+  - A path that does not exist (`/mnt/pool`, written for pool1 to pool9), a word or a relative path (`pool`) or a quoted glob
+    is found anywhere in a mount point, as before (`pool/` now also at its end). Where a folder /mnt/pool is there too, or
+    you may not look into its folder, write '/mnt/pool*'.
   - A pattern that matches no btrfs mount is named, "Not checked: no btrfs mount matches backup.", and the exit code is 2
     (1 beside a problem): 0.54 exited 0 where another pattern matched. A shell's /mnt/* names every folder there: quote it.
-  - -s exits 2 where btrfs can't record the scrub (/var/lib/btrfs full or read-only; a tmpfs mounted there is enough):
+  - -s exits 2 where btrfs can't record the scrub (/var/lib/btrfs full or read-only: free the space, or mount a tmpfs there):
     "btrfs kept no record of this scrub". 0.54 showed an older record, or none, as this scrub's result, exit 0.
   Reported now, healthy in 0.54:
   - A filesystem unmounted while -w or -s runs is "no longer mounted", exit 2, and its queued scrub is not started: where
     its mount point lay on another btrfs (a btrfs root), 0.54 showed and scrubbed that one in its place.
-  - A `btrfs device stats` that a signal killed part way is read again, then a failed read, exit 2.
+  - A `btrfs device stats` that a signal killed part way is read again, and is a failed read, exit 2, where that one is
+    killed too.
   - A filesystem with a no-break or a wide space in its mount point (from a label): 0.54 left it out.
   Works now:
   - btrfs is found in /usr/sbin, /sbin and /usr/local/sbin too, after PATH. Under cron's PATH 0.54 said "btrfs not found on
     PATH", exit 2 (EL7, SUSE, Fedora).
   - With no terminal, a user with a password rule for everything beside NOPASSWD for btrfs gets the report (0.54: exit 1).
+    To tell that rule, statbtrfs asks sudo questions that it can refuse: where the NOPASSWD rule names statbtrfs.py with its
+    arguments instead, the run works as before, but leaves two refused commands in sudo's log (two mails with
+    `mail_badpass`, and two failed logins on sudo 1.9.9). End that rule in `statbtrfs.py *` and there are none.
   - Behind the per-command sudo fallback on an EL7 terminal, a btrfs that aborted is read again (0.54: exit 2, or one
-    filesystem on two rows), and a failed read says "no btrfs on PATH or in /usr/sbin" where that is so.
+    filesystem on two rows).
+  - Behind that fallback on any host, a failed read says "no btrfs on PATH or in /usr/sbin" where that is so.
   - -s starts its scrubs where no temporary file can be made (0.54: a traceback). What btrfs says is lost there: a failed
     start says "exit code 1", also where a scrub is running already.
   Output:
-  - A table in a pipe or a file is whole, not cut to the width of the terminal the command was typed in.
+  - A table in a pipe or a file is whole, not cut to the width of the terminal the command was typed in, unless `COLUMNS` is
+    in the environment (as under `watch`, run as root: sudo drops it).
   - Characters of a mount point that can't be printed show as \n, \x1b or \udcff: in 0.54 a line break split the table,
     and a name that is not UTF-8 ended the run in a traceback.
 

@@ -26,6 +26,7 @@ def _environment_restored(monkeypatch):
     import statbtrfs
 
     monkeypatch.setattr(statbtrfs, "SBIN_PATH", "/nonexistent/sbin", raising=False)
+    monkeypatch.delenv("COLUMNS", raising=False)  # it cuts a table in a pipe, and pytest-xdist sets it for its workers
     saved = {name: os.environ.get(name) for name in ("LIBC_FATAL_STDERR_", "PATH")}
     yield
     for name, value in saved.items():

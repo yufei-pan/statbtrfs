@@ -432,8 +432,11 @@ sys.exit(statbtrfs.main())
 """
 
 
-@pytest.mark.parametrize("to, whole", [("pipe", True), ("terminal", False)])
-def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, whole):
+@pytest.mark.parametrize("to, columns, whole", [
+    ("pipe", {}, True), ("terminal", {}, False),
+    ("pipe", {"COLUMNS": "100"}, False),  # `watch statbtrfs`: watch reads a pipe, and says how wide its screen is
+], ids=["pipe", "terminal", "watch"])
+def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, columns, whole):
     # `statbtrfs | grep` in a 100-column terminal: stdin is the terminal, and up to 0.54 its width cut the table in the pipe.
     import fcntl
     import os
@@ -449,6 +452,7 @@ def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, whole):
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
         env = {name: value for name, value in os.environ.items() if name != "COLUMNS"}
+        env.update(columns)
         done = subprocess.run([sys.executable, "-c", _A_WIDE_TABLE, os.path.dirname(os.path.abspath(statbtrfs.__file__))],
                               stdin=slave, env=env, stdout=subprocess.PIPE if to == "pipe" else slave,
                               stderr=subprocess.PIPE, timeout=60)
@@ -502,6 +506,7 @@ def test_a_pattern_that_matches_no_mount_is_named_and_not_healthy(monkeypatch, c
     out = capsys.readouterr().out.splitlines()
     assert out.count("Not checked: no btrfs mount matches backup.") == notes
     assert not notes or out[-1] == "Not checked: no btrfs mount matches backup."
+    assert not any("nothing to do" in line for line in out)
 
 
 @pytest.mark.parametrize("there, code, rows", [
@@ -510,8 +515,7 @@ def test_a_pattern_that_matches_no_mount_is_named_and_not_healthy(monkeypatch, c
 ], ids=["nothing-there", "a-folder"])
 def test_the_beginning_of_mount_names_selects_them_where_nothing_is_there(monkeypatch, capsys, there, code, rows):
     FakeBtrfs(["/mnt/pool1", "/mnt/pool2"], finished=["/mnt/pool1", "/mnt/pool2"]).install(monkeypatch, statbtrfs)
-    lexists = statbtrfs.os.path.lexists
-    monkeypatch.setattr(statbtrfs.os.path, "lexists", lambda path: there if path == "/mnt/pool" else lexists(path))
+    monkeypatch.setattr(statbtrfs, "place_named", lambda path: path if there else None)
     shown = []
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",
                         lambda table, header=None, **k: shown.extend(row[0] for row in table) or "TABLE")

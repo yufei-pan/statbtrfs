@@ -363,8 +363,8 @@ def acquire_root(argv):
     """Make the btrfs commands run as root.
 
     Non-root: if sudo allows re-running this script, re-exec under sudo once (one prompt, two where sudo
-    remembers nothing, timestamp_timeout=0: the check below asks, and so does the re-exec; one sudo log
-    entry per run instead of one per command). Otherwise, e.g. a sudoers rule that allows only
+    remembers nothing, timestamp_timeout=0: the check below asks, and so does the re-exec; one re-exec
+    instead of one sudo per command). Otherwise, e.g. a sudoers rule that allows only
     btrfs, fall back to running each btrfs command through sudo."""
     global USE_SUDO, _PLAIN_SUDO_WITHOUT_TERMINAL
     if _is_root():
@@ -850,24 +850,42 @@ def discover_filesystems(mounts):
     filesystems.sort(key=lambda fs: fs['mounts'][0])
     return filesystems
 
+def place_named(path):
+    """The place that path names, any symlink followed, or None where nothing is there under that name. A folder on the way
+    that this user may not look into does not say that nothing is there."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        pass
+    return os.path.realpath(path)
+
 def select_filesystems(filesystems, patterns):
-    """Filesystems that any pattern selects; all if no patterns. A path (a slash at its end aside) that is a btrfs mount point
-    selects that filesystem alone (`/`: the root's, none where it is not btrfs). Any other path without `*`, `?` or `[` that
-    something is there under names that place: it selects the filesystems mounted below it, not a neighbour (/mnt/pool10
-    for a /mnt/pool1 that is not mounted). Anything else, a path that is not there too (`/mnt/pool` for pool1 to pool9),
-    selects each filesystem it matches a mountpoint of (substring glob)."""
+    """Filesystems that any pattern selects; all if no patterns. A full path (a slash at its end aside) that is a btrfs mount
+    point selects that filesystem alone (`/`: the root's, none where it is not btrfs). Any other full path without `*`, `?` or
+    `[` that something is there under names that place: the filesystem mounted there where a symlink leads to it, else those
+    mounted below it, not a neighbour (/mnt/pool10 for a /mnt/pool1 that is not mounted). Anything else, a full path that is
+    not there too (`/mnt/pool` for pool1 to pool9), selects each filesystem it matches a mountpoint of (substring glob)."""
     if not patterns:
         return list(filesystems)
     mounts = {'/'}.union(*(fs['mounts'] for fs in filesystems))
-    def selects(pattern, fs):
+    def selected(pattern):
         path = pattern.rstrip('/') or pattern
+        if path not in mounts:
+            end = '/' if pattern.endswith('/') else ''  # `pool/`, as completion writes it: `?` would match it elsewhere
+            found = [fs for fs in filesystems if fnmatch.filter([m + end for m in fs['mounts']], f'*{path + end}*')]
+            # The disk is asked only where that found something: a shell's /mnt/* also names the mount point of an NFS server
+            # that is gone, and asking about it would not return.
+            place = place_named(path) if found and path.startswith('/') and not any(c in path for c in '*?[') else None
+            if place is None:
+                return found
+            path = place
         if path in mounts:
-            return path in fs['mounts']
-        if path.startswith('/') and not any(c in path for c in '*?[') and os.path.lexists(path):
-            return any(m.startswith(path + '/') for m in fs['mounts'])
-        end = '/' if pattern.endswith('/') else ''  # `pool/`, as completion writes it: `?` would match it elsewhere
-        return bool(fnmatch.filter([m + end for m in fs['mounts']], f'*{pattern}*'))
-    return [fs for fs in filesystems if any(selects(pattern, fs) for pattern in patterns)]
+            return [fs for fs in filesystems if path in fs['mounts']]
+        return [fs for fs in filesystems if any(m.startswith(path + '/') for m in fs['mounts'])]
+    chosen = [fs for pattern in patterns for fs in selected(pattern)]
+    return [fs for fs in filesystems if fs in chosen]
 
 _SHOW_UUID_RX = re.compile(r'\buuid:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$')
 _SHOW_TOTAL_RX = re.compile(r'^\s*Total devices\s+(\d+)\s+FS bytes used\s+(\S+)')
@@ -1289,10 +1307,11 @@ TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot"
                 "scrub_status", "scrub_time", "scrub_rate", "scrubbed_data", "error_summary"]
 
 def status_table(rows):
-    """The table of Status.rows, cut to the width of the terminal it goes to, and whole in a pipe or a file (multiCMD
-    would take stdin's width there: `statbtrfs | grep` in a narrow terminal then missed what was cut)."""
+    """The table of Status.rows, cut to the width of the terminal it goes to, or where a program that shows it on one says so by
+    COLUMNS (watch), and whole in a pipe or a file (multiCMD would take stdin's width there: `statbtrfs | grep` in a narrow
+    terminal then missed what was cut)."""
     return multiCMD.pretty_format_table([[one_line(str(cell)) for cell in row] for row in rows], header=TABLE_HEADER,
-                                        full=not sys.stdout.isatty())
+                                        full=not (sys.stdout.isatty() or os.environ.get('COLUMNS')))
 
 Status = namedtuple('Status', 'rows running problems failures notes scrubs')
 
@@ -1750,7 +1769,7 @@ def build_parser():
     parser.add_argument("--scrub_command_lockout", dest="scrub_command_lockout", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--color", choices=["auto", "always", "never"], default="auto",
                         help="Colour output: auto (default) on a terminal unless NO_COLOR is set")
-    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone; other paths that exist, '
+    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone; other full paths that exist, '
                         'for every btrfs mount below them; anything else is a pattern, for every btrfs mount it is found '
                         'in. Default="*"')
     parser.add_argument('-V', '--version', action='version', version=f"%(prog)s {version} stat btrfs by pan@zopyr.us")

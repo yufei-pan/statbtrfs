@@ -142,7 +142,8 @@ SUDO_RULES = {
 @pytest.mark.parametrize("rule", sorted(SUDO_RULES))
 def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root, rule):
     # Each refused `sudo -n` is a line in sudo's log, a mail to root on Debian, and on sudo 1.9.9 a counted failed login; each
-    # refused plain sudo is a counted failed login everywhere (pam_faillock). A rule that worked up to 0.54 gets none.
+    # refused plain sudo is a counted failed login everywhere (pam_faillock). A rule that worked up to 0.54 gets none, but for
+    # the last: it names the arguments of the script, so nothing silent tells it from a rule for btrfs.
     listed, runs, reruns, btrfs, refused_n, refused_plain = SUDO_RULES[rule]
     script = [sys.executable, os.path.abspath(statbtrfs.__file__)]
     refused = []

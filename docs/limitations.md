@@ -54,10 +54,11 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   1.8.23, 1.9.5, 1.9.9 and 1.9.16; since 0.47 1, 1, 3 and 1). On sudo 1.9.9, which runs PAM for `sudo -n`, each
   command is still counted. Where the status commands need no password and only `btrfs scrub start` and `scrub
   cancel` ask one, each scrub start with no terminal counts one on sudo 1.9.9 and 1.9.16 (none on 1.8.23 and
-  1.9.5), as in 0.46. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
+  1.9.5), as in 0.46; since 0.55, where a password rule also allows statbtrfs itself, such a start runs as `sudo -n`, which
+  only 1.9.9 counts. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
   cron run every 5 minutes can lock it, and on sudo 1.9.9, or with `-s` on three filesystems, a single run can. A
-  NOPASSWD rule, a no-question sign-in and an askpass helper leave none (beside a password rule for everything, sudo 1.9.9
-  counts one a run: from its rule above, not measured).
+  NOPASSWD rule, a no-question sign-in and an askpass helper leave none (one for btrfs beside a password rule for everything:
+  one a run on sudo 1.9.9).
 - Workaround: NOPASSWD for btrfs, or run statbtrfs as root.
 - Why: telling "would ask" from "would not" with no terminal takes one sudo that may ask (and fails, counted);
   asking `sudo -l` first and then always running `sudo -n` measured worse.
@@ -142,9 +143,25 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A filesystem that btrfs forced read-only and somebody then remounted read-only reads healthy
 - Kind: deferred
 - What the operator sees: btrfs forced a filesystem read-only after an error, and somebody then ran `mount -o remount,ro`
-  on it: no "forced read-only", and exit 0 where no error counter went up; -s scrubs it. As in 0.54.
+  on every mount of it: no "forced read-only", and exit 0 where no error counter went up; -s scrubs it. As in 0.54.
 - Why: /proc/self/mountinfo then reads as for one mounted `-o ro`. BTRFS_IOC_START_SYNC tells the two apart (measured on EL7
   and 6.1), but from kernel 6.5 on it first deletes the inodes a crash left orphaned, also on a filesystem mounted `-o ro`
   (from the source): a check must not write to a filesystem mounted read-only.
 - Revisit when: the next version. BTRFS_IOC_SYNC answers a forced filesystem with EROFS too and deletes nothing (from the
   source of 6.12); measure it first on EL7, whose kernel may not pass the answer on, and on a current kernel.
+
+### The advice to resume a scrub can name a mount point that is gone
+- Kind: deferred
+- What the operator sees: with -s or -w, a filesystem mounted in several places is unmounted at one of them meanwhile, and
+  its last scrub did not complete: "continue it with `btrfs scrub resume <path>`" can name the unmounted one. The command
+  then fails, or, where that path lies on another btrfs (a btrfs root), is about that one's scrub. As in 0.54.
+- Why: the advice is made from the mounts found at the start, not from those still there.
+- Revisit when: the next version.
+
+### -s can take an older record for its own scrub's where its first look at the record failed
+- Kind: deferred
+- What the operator sees: three things at once: /var/lib/btrfs is full or read-only, it holds an older record, and another
+  `btrfs scrub status` holds that record's lock at the moment -s first looks. The older record is then shown as this scrub's
+  result, "All scrubs finished.", exit 0. As in 0.54, which did so without the lock too.
+- Why: that first look is made once, where the reads of the table are made again.
+- Revisit when: the next version.
