@@ -6,9 +6,8 @@ usage: statbtrfs [-h] [-s | -w] [-i INTERVAL] [-m MAX_SCRUB_COUNT]
 Check Btrfs filesystem status.
 
 positional arguments:
-  pattern               Mount points, each for its filesystem alone; other full paths that exist, for every
-                        btrfs mount below them; anything else is a pattern, for every btrfs mount it is found
-                        in. Default="*"
+  pattern               Mount points, each for its filesystem alone; anything else is a pattern, for every
+                        btrfs mount it is found in. Default="*"
 
 options:
   -h, --help            show this help message and exit
@@ -58,14 +57,12 @@ Known limitations (see docs/limitations.md):
 
 Upgrading to 0.55 from 0.54:
   Look at your cron jobs and scripts first: these change what a run selects, or its exit code.
-  - A full path that exists selects by place, no longer as a part of a name. A btrfs mount point (`/mnt/pool1`,
-    `/mnt/pool1/`, or `/data` where that is a link to /mnt/data) selects its filesystem alone: `/mnt/pool1` no longer takes
-    /mnt/pool10, mounted or not, while its folder is there. `/` selects the root filesystem, and nothing (exit 2) where that
-    is not btrfs: 0.54 took it for every pool, and so did `-s /`; give no pattern for that. Any other selects the btrfs
-    mounts below it.
-  - A path that does not exist (`/mnt/pool`, written for pool1 to pool9), a word or a relative path (`pool`) or a quoted glob
-    is found anywhere in a mount point, as before (`pool/` now also at its end). Where a folder /mnt/pool is there too, or
-    you may not look into its folder, write '/mnt/pool*'.
+  - A btrfs mount point selects its filesystem alone (`/mnt/pool1`, `/mnt/pool1/`, or `/` where the root is btrfs). 0.54 took
+    /mnt/pool10 for `/mnt/pool1` too, /mnt/data2 for `/mnt/data`, and every pool for `/`, also with -s; `/mnt/pool1/` found
+    nothing. For both of /mnt/data and /mnt/data2 write '/mnt/data*', and for every pool give no pattern.
+  - Anything else is found anywhere in a mount point, as before: `/mnt/pool` in pool1 to pool9, and `/mnt/pool1` in
+    /mnt/pool10 while pool1 is not mounted. Write `/mnt/pool1/` in a cron job, as completion does: it takes no such neighbour,
+    and is "Not checked", exit 2, while pool1 is not mounted.
   - A pattern that matches no btrfs mount is named, "Not checked: no btrfs mount matches backup.", and the exit code is 2
     (1 beside a problem): 0.54 exited 0 where another pattern matched. A shell's /mnt/* names every folder there: quote it.
   - -s exits 2 where btrfs can't record the scrub (/var/lib/btrfs full or read-only: free the space, or mount a tmpfs there):

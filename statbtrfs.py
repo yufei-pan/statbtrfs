@@ -850,42 +850,16 @@ def discover_filesystems(mounts):
     filesystems.sort(key=lambda fs: fs['mounts'][0])
     return filesystems
 
-def place_named(path):
-    """The place that path names, any symlink followed, or None where nothing is there under that name. A folder on the way
-    that this user may not look into does not say that nothing is there."""
-    try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return None
-    except OSError:
-        pass
-    return os.path.realpath(path)
-
 def select_filesystems(filesystems, patterns):
-    """Filesystems that any pattern selects; all if no patterns. A full path (a slash at its end aside) that is a btrfs mount
-    point selects that filesystem alone (`/`: the root's, none where it is not btrfs). Any other full path without `*`, `?` or
-    `[` that something is there under names that place: the filesystem mounted there where a symlink leads to it, else those
-    mounted below it, not a neighbour (/mnt/pool10 for a /mnt/pool1 that is not mounted). Anything else, a full path that is
-    not there too (`/mnt/pool` for pool1 to pool9), selects each filesystem it matches a mountpoint of (substring glob)."""
+    """Filesystems that any pattern selects; all if no patterns. A pattern that is a mountpoint of one, a slash at its end aside,
+    selects that filesystem alone; any other, each filesystem with a mountpoint that it is found in (substring glob)."""
     if not patterns:
         return list(filesystems)
-    mounts = {'/'}.union(*(fs['mounts'] for fs in filesystems))
-    def selected(pattern):
+    mounts = {mount for fs in filesystems for mount in fs['mounts']}
+    def selects(pattern, fs):
         path = pattern.rstrip('/') or pattern
-        if path not in mounts:
-            end = '/' if pattern.endswith('/') else ''  # `pool/`, as completion writes it: `?` would match it elsewhere
-            found = [fs for fs in filesystems if fnmatch.filter([m + end for m in fs['mounts']], f'*{path + end}*')]
-            # The disk is asked only where that found something: a shell's /mnt/* also names the mount point of an NFS server
-            # that is gone, and asking about it would not return.
-            place = place_named(path) if found and path.startswith('/') and not any(c in path for c in '*?[') else None
-            if place is None:
-                return found
-            path = place
-        if path in mounts:
-            return [fs for fs in filesystems if path in fs['mounts']]
-        return [fs for fs in filesystems if any(m.startswith(path + '/') for m in fs['mounts'])]
-    chosen = [fs for pattern in patterns for fs in selected(pattern)]
-    return [fs for fs in filesystems if fs in chosen]
+        return path in fs['mounts'] if path in mounts else bool(fnmatch.filter(fs['mounts'], f'*{pattern}*'))
+    return [fs for fs in filesystems if any(selects(pattern, fs) for pattern in patterns)]
 
 _SHOW_UUID_RX = re.compile(r'\buuid:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$')
 _SHOW_TOTAL_RX = re.compile(r'^\s*Total devices\s+(\d+)\s+FS bytes used\s+(\S+)')
@@ -1769,9 +1743,8 @@ def build_parser():
     parser.add_argument("--scrub_command_lockout", dest="scrub_command_lockout", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--color", choices=["auto", "always", "never"], default="auto",
                         help="Colour output: auto (default) on a terminal unless NO_COLOR is set")
-    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone; other full paths that exist, '
-                        'for every btrfs mount below them; anything else is a pattern, for every btrfs mount it is found '
-                        'in. Default="*"')
+    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone; anything else is a pattern, '
+                        'for every btrfs mount it is found in. Default="*"')
     parser.add_argument('-V', '--version', action='version', version=f"%(prog)s {version} stat btrfs by pan@zopyr.us")
     return parser
 
