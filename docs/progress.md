@@ -8,6 +8,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### statbtrfs 0.55 and later (no deferred entry is open)
+- **Two known limitations that end with a small change:** a `btrfs` that is not installed is named in the note; a reply cut by an abort is told by the command's exit code and no longer by the C library's text. State: being built (feat/055, 2026-12-24); it goes out with the embedded multiCMD 1.85. From: chief's order of 2026-12-24 to read the limitations anew.
 - **Check before 0.47's release, if a test VM has btrfs with sudo 1.9.14 or later: a scrub started on a terminal through sudo survives the terminal's close** (0.47's build measured it with real btrfs on sudo 1.8.23 only; on 1.9.16 a stand-in survived, and sudo gave the command no pty as its stdio is not a terminal). State: not run: no test VM has sudo 1.9.14 or later with btrfs (the root-test VM has sudo 1.9.13p3, 2026-11-28), so 0.49 was released without it (the main session's call, 2026-11-30); run it when such a VM exists. From: 0.47's second opinions (s05 item 10).
 
 
