@@ -1131,7 +1131,8 @@ def parse_scrub_status(lines):
             scrub_data["scrub_time"] = line.split(":", 1)[1].strip()
         elif "Rate:" in line:
             scrub_data["scrub_rate"] = line.split(":", 1)[1].strip()
-        elif "Total to scrub:" in line and scrub_data.get("scrub_status") != "running":
+        elif "Total to scrub:" in line and scrub_data.get("scrub_status") == "finished":
+            # The filesystem's used bytes: btrfs-progs print the line for a scrub that stopped part way, and for none, too.
             scrub_data["scrubbed_data"] = line.split(":", 1)[1].strip()
         elif "Bytes scrubbed:" in line and scrub_data.get("scrub_status") == "running":
             scrub_data["scrubbed_data"] = line.split(":", 1)[1].strip()
@@ -1143,6 +1144,9 @@ def parse_scrub_status(lines):
                 scrub_data["error_summary"] = f"{RED}{summarize_scrub_errors(summary, lines[index + 1:])}{RESET}"
                 scrub_data["has_errors"] = True
 
+    if scrub_data["scrub_status"] == "Never" and any("no stats available" in line for line in lines):
+        # Current btrfs-progs print "Rate: 0.00B/s" and "no errors found" with "no stats available": of no scrub.
+        scrub_data.update(scrub_rate="N/A", error_summary="N/A")
     # A reader that lost the status file's lock to another reader gets no status, only btrfs's WARNING line (rc 1), and
     # one whose read failed part way gets a reply that reads like a filesystem never scrubbed: neither tells anything.
     if (any(_SCRUB_READ_FAILED_RX.match(line) for line in lines)

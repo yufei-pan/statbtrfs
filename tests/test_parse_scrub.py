@@ -248,3 +248,22 @@ def test_parse_scrub_old_progs_errors_read_like_the_modern_ones():
     assert data["scrubbed_data"] == "1.25MiB"
     assert data["error_summary"] == f"{statbtrfs.RED}csum=2 uncorrectable=2{statbtrfs.RESET}"
     assert data["has_errors"] is True
+
+
+def test_parse_scrub_never_scrubbed_shows_no_rate_size_or_ok():
+    # btrfs-progs 6 prints "Total to scrub", "Rate: 0.00B/s" and "Error summary: no errors found" for a filesystem never
+    # scrubbed: up to 0.54 it read a green OK over its whole size.
+    data = statbtrfs.parse_scrub_status(SCRUB_NEVER_REAL)
+    assert data["scrub_status"] == "Never"
+    assert (data["scrub_rate"], data["scrubbed_data"], data["error_summary"]) == ("N/A", "N/A", "N/A")
+    assert statbtrfs.describe_scrub(data) == "Never"
+
+
+@pytest.mark.parametrize("state", ["aborted", "interrupted"])
+def test_parse_scrub_that_stopped_part_way_does_not_show_the_whole_size_as_scrubbed(state):
+    # For a scrub that is not running btrfs-progs 6 print only "Total to scrub", the used bytes of the filesystem.
+    data = statbtrfs.parse_scrub_status([line.replace("aborted", state) for line in SCRUB_ABORTED])
+    assert data["scrub_status"] == state
+    assert data["scrubbed_data"] == "N/A"
+    assert data["scrub_rate"] == "17.00MiB/s"  # of what it did scrub
+    assert data["error_summary"] == f"{statbtrfs.YELLOW}incomplete{statbtrfs.RESET}"

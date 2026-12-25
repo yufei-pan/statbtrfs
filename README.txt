@@ -92,6 +92,9 @@ Upgrading to 0.55 from 0.54:
   Output:
   - A filesystem with a missing device has a note under the table, "/mnt/pool: 1 of its devices missing.": the cell's
     "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 nothing else said it.
+  - With current btrfs-progs, a filesystem never scrubbed reads N/A under scrub_rate, scrubbed_data and error_summary, and an
+    aborted or interrupted scrub N/A under scrubbed_data: 0.54 showed 0.00B/s, a green OK and the filesystem's used bytes.
+    EL7's btrfs-progs 4.9.1 read as before.
   - A table in a pipe or a file is whole, not cut to the width of the terminal the command was typed in, unless `COLUMNS` is
     in the environment, as under `watch`. sudo drops it: without root, run `watch` itself through sudo (`sudo watch statbtrfs`).
   - Characters of a mount point that can't be printed show as \n, \x1b or \udcff: in 0.54 a line break split the table,
