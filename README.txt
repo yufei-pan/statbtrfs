@@ -6,7 +6,8 @@ usage: statbtrfs [-h] [-s | -w] [-i INTERVAL] [-m MAX_SCRUB_COUNT]
 Check Btrfs filesystem status.
 
 positional arguments:
-  pattern               Patterns to filter btrfs mounts. Default="*"
+  pattern               Mount points, each for its filesystem alone, or patterns for every btrfs mount
+                        they are found in. Default="*"
 
 options:
   -h, --help            show this help message and exit
@@ -66,6 +67,9 @@ Upgrading to 0.55 from 0.54:
     exit code stays 2.
   - With no terminal (cron, ssh without -t, mssh), a user with a password rule for everything and a NOPASSWD rule for
     btrfs gets the report: 0.54 tried to run itself through sudo, which wanted a password, and exited 1.
+  - A pattern that is a mount point (`/mnt/pool1`, or `/mnt/pool1/`) selects that filesystem alone, and `/` the root
+    filesystem, or none where it is not btrfs. 0.54 took every pattern for a substring: `statbtrfs -s /` scrubbed
+    every pool, `/mnt/pool1` took /mnt/pool10 too, and `/mnt/pool1/` found nothing. Any other pattern is as before.
   - A table that goes to a pipe or a file is no longer cut to the width of the terminal the command was typed in:
     `statbtrfs | grep` searches all of it, and `statbtrfs | less` shows long lines.
 

@@ -817,11 +817,18 @@ def discover_filesystems(mounts):
     return filesystems
 
 def select_filesystems(filesystems, patterns):
-    """Filesystems with any mountpoint matching any pattern (substring glob); all if no patterns."""
+    """Filesystems that any pattern selects; all if no patterns. A pattern that is a mount point (a slash at its end aside)
+    selects that filesystem alone (`/`, a mount point on every host, none where it is not btrfs), and any other each
+    filesystem it matches a mountpoint of (substring glob)."""
     if not patterns:
         return list(filesystems)
-    globs = [f'*{pattern}*' for pattern in patterns]
-    return [fs for fs in filesystems if any(fnmatch.filter(fs['mounts'], glob) for glob in globs)]
+    mounts = {'/'}.union(*(fs['mounts'] for fs in filesystems))
+    def selects(pattern, fs):
+        mount = pattern.rstrip('/') or pattern
+        if mount in mounts:
+            return mount in fs['mounts']
+        return bool(fnmatch.filter(fs['mounts'], f'*{pattern}*'))
+    return [fs for fs in filesystems if any(selects(pattern, fs) for pattern in patterns)]
 
 _SHOW_UUID_RX = re.compile(r'\buuid:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$')
 _SHOW_TOTAL_RX = re.compile(r'^\s*Total devices\s+(\d+)\s+FS bytes used\s+(\S+)')
@@ -1676,7 +1683,8 @@ def build_parser():
     parser.add_argument("--scrub_command_lockout", dest="scrub_command_lockout", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--color", choices=["auto", "always", "never"], default="auto",
                         help="Colour output: auto (default) on a terminal unless NO_COLOR is set")
-    parser.add_argument('pattern',nargs='*',help='Patterns to filter btrfs mounts. Default="*"')
+    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone, or patterns for every '
+                        'btrfs mount they are found in. Default="*"')
     parser.add_argument('-V', '--version', action='version', version=f"%(prog)s {version} stat btrfs by pan@zopyr.us")
     return parser
 

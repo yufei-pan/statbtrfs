@@ -50,6 +50,28 @@ def test_select_filesystems_matches_any_mountpoint():
     assert statbtrfs.select_filesystems(filesystems, ["nothing"]) == []
 
 
+@pytest.mark.parametrize("patterns, selected", [
+    (["/"], ["/"]),  # up to 0.54 each of them: `-s /` scrubbed every pool
+    (["/mnt/pool1"], ["/mnt/pool1"]),
+    (["/mnt/pool1/"], ["/mnt/pool1"]),  # as completion writes it; up to 0.54 none
+    (["/home"], ["/"]),  # another mount of the same filesystem
+    (["pool1"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),  # no mount point: a substring, as before
+    (["/mnt"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["/mnt/pool10", "old"], ["/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["*"], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    ([""], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+], ids=" ".join)
+def test_a_pattern_that_is_a_mount_point_selects_its_filesystem_alone(patterns, selected):
+    filesystems = [{"uuid": None, "mounts": mounts} for mounts in
+                   (["/", "/home"], ["/mnt/pool1"], ["/mnt/pool10"], ["/srv/mnt/pool1-old"])]
+    assert [fs["mounts"][0] for fs in statbtrfs.select_filesystems(filesystems, patterns)] == selected
+
+
+def test_the_root_selects_nothing_where_it_is_not_btrfs():
+    # `-s /` on a host whose root is ext4: up to 0.54 it scrubbed every btrfs pool.
+    assert statbtrfs.select_filesystems([{"uuid": None, "mounts": ["/mnt/pool1"]}], ["/"]) == []
+
+
 # --- a show reply with no filesystem in it at discovery is read again once (0.51) -----------------------------------
 # On EL7, btrfs-progs 4.9.1 aborts in some `btrfs filesystem show` while devices are added and removed with no pause
 # between; 0.49 and 0.50 then made that mount a filesystem of its own (two rows, two scrubs of one filesystem).
