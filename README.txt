@@ -67,8 +67,8 @@ Upgrading to 0.55 from 0.54:
     exit code stays 2.
   - With no terminal (cron, ssh without -t, mssh), a user with a password rule for everything and a NOPASSWD rule for
     btrfs gets the report: 0.54 tried to run itself through sudo, which wanted a password, and exited 1.
-  - -s where no temporary file can be made (a full or read-only root, no tmpfs on /tmp) says of each filesystem that
-    its scrub could not be started, and why, and exits 2: 0.54 ended in a traceback at the first, exit 1.
+  - -s where no temporary file can be made (a full or read-only root, no tmpfs on /tmp) starts its scrubs all the same,
+    without the words of a start that fails ("exit code 1"). 0.54 ended in a traceback at the first, exit 1.
   - A pattern that matches no btrfs mount (a filesystem that is not mounted, a typo) is named at the end, "Not checked:
     no btrfs mount matches backup.", and the exit code is 2 where nothing worse was found. 0.54 said nothing and exited 0
     where another pattern matched. A shell's `/mnt/*` names each folder there, so statbtrfs `/mnt/*` exits 2 where one of

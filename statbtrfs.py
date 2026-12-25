@@ -1404,13 +1404,18 @@ def run_detached(command):
         # other threads run, and none does while -s starts a scrub.
         group = {'preexec_fn': os.setpgrp}
     try:
-        with tempfile.TemporaryFile() as output:
+        output = tempfile.TemporaryFile()
+    except OSError:
+        # no folder to write it to (a full or read-only root, no tmpfs on /tmp): the command runs, and what it says is lost
+        output = open(os.devnull, 'w+b')
+    with output:
+        try:
             returncode = subprocess.call(command, stdin=subprocess.DEVNULL, stdout=output,
                                          stderr=subprocess.STDOUT, **group)
-            output.seek(0)
-            return returncode, output.read().decode('utf-8', 'replace').strip()
-    except OSError as e:  # sudo or btrfs not there, or no folder to write the output to (a full or read-only root)
-        return 127, str(e)
+        except OSError as e:
+            return 127, str(e)
+        output.seek(0)
+        return returncode, output.read().decode('utf-8', 'replace').strip()
 
 def is_read_only(mount):
     """Whether mount is mounted read-only. There btrfs aborts a read-write scrub at once, start and resume alike

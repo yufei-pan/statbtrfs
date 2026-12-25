@@ -85,22 +85,30 @@ def test_exec_failure_is_a_failed_start_not_a_crash(monkeypatch):
     assert "Resource temporarily unavailable" in message
 
 
-def test_a_scrub_that_cannot_be_started_for_want_of_a_temporary_folder_is_said_and_the_run_goes_on(monkeypatch, capsys):
-    # A full or read-only root with no tmpfs on /tmp: up to 0.54 a traceback at the first filesystem, and the rest unread.
+def _no_temporary_folder():
+    raise FileNotFoundError(errno.ENOENT, "No usable temporary directory found in ['/tmp', '/var/tmp', '/usr/tmp', '/']")
+
+
+def test_with_no_temporary_folder_the_scrubs_start_all_the_same(monkeypatch, capsys):
+    # A full or read-only root with no tmpfs on /tmp: up to 0.54 a traceback at the first filesystem, and none scrubbed.
     fake = FakeBtrfs(["/mnt/a", "/mnt/b"]).install(monkeypatch, statbtrfs)
+    begin = fake.start_scrub
     monkeypatch.setattr(statbtrfs, "start_scrub", start_scrub)
     monkeypatch.setattr(statbtrfs, "run_detached", run_detached)
-    said = "No usable temporary directory found in ['/tmp', '/var/tmp', '/usr/tmp', '/']"
-
-    def no_folder():
-        raise FileNotFoundError(errno.ENOENT, said)
-    monkeypatch.setattr(statbtrfs.tempfile, "TemporaryFile", no_folder)
-    monkeypatch.setattr(statbtrfs.subprocess, "call", lambda *a, **k: pytest.fail("nothing runs"))
-    assert _run(monkeypatch, ["-s", "--color", "never"]) == statbtrfs.EXIT_FAILURE
+    monkeypatch.setattr(statbtrfs.tempfile, "TemporaryFile", _no_temporary_folder)
+    monkeypatch.setattr(statbtrfs.subprocess, "call", lambda command, **k: begin(command[-1]) and 0)
+    code = _run(monkeypatch, ["-s", "--color", "never"])
     out = capsys.readouterr().out
-    for mount in ("/mnt/a", "/mnt/b"):
-        assert f"Could not start scrub on {mount}: [Errno 2] {said}" in out
-    assert fake.state == {"/mnt/a": "never", "/mnt/b": "never"}, fake.state
+    assert [mount for mount, _clock in fake.started] == ["/mnt/a", "/mnt/b"], out
+    assert "All scrubs finished." in out and code == statbtrfs.EXIT_OK, out
+
+
+def test_with_no_temporary_folder_a_command_runs_and_its_exit_code_is_known(monkeypatch):
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
+    monkeypatch.setattr(statbtrfs.tempfile, "TemporaryFile", _no_temporary_folder)
+    assert run_detached([sys.executable, "-c", "print('lost'); raise SystemExit(3)"]) == (3, "")
+    code, output = run_detached(["/nonexistent/btrfs"])
+    assert code == 127 and "/nonexistent/btrfs" in output
 
 
 @pytest.mark.parametrize("use_sudo, terminal, plain, prefix, own_group", [
