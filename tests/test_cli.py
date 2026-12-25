@@ -267,6 +267,28 @@ def test_btrfs_in_an_sbin_folder_is_found_under_crons_path(monkeypatch, capsys, 
         assert set((tmp_path / "ran").read_text().split()) == {runs}
 
 
+@pytest.mark.parametrize("where, said", [(None, " (no btrfs on PATH or in /usr/sbin: install btrfs-progs)"), ("bin", ""),
+                                         ("sbin", "")], ids=["nowhere", "on-path", "in-sbin"])
+def test_behind_sudo_a_failed_read_names_a_missing_btrfs(monkeypatch, capsys, tmp_path, where, said):
+    # sudo with a NOPASSWD rule for btrfs says "a password is required" where it finds no btrfs; the same words where
+    # btrfs is there are a refusal, and nothing is said of btrfs.
+    for name in ("bin", "sbin"):
+        (tmp_path / name).mkdir()
+        if name == where:
+            (tmp_path / name / "btrfs").write_text("#!/bin/sh\nexit 0\n")
+            (tmp_path / name / "btrfs").chmod(0o755)
+    _only_path(monkeypatch, tmp_path / "bin", with_btrfs=False)
+    monkeypatch.setattr(statbtrfs, "SBIN_PATH", str(tmp_path / "sbin"), raising=False)
+    monkeypatch.setattr(statbtrfs, "acquire_root", lambda argv: None)
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", True)
+    install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_SINGLE)
+    install_command_map(monkeypatch, CommandMap(default=["sudo: a password is required"]), statbtrfs)
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never"])
+    assert statbtrfs.main() == statbtrfs.EXIT_FAILURE
+    assert (f"Could not fetch complete info for /mnt/a: sudo: a password is required{said}. Skipping..."
+            in capsys.readouterr().out.splitlines())
+
+
 def test_ctrl_c_outside_scrub_and_watch_exits_130_quietly(monkeypatch, capsys):
     # e.g. while `btrfs filesystem show` hangs on a dead mount.
     install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_SINGLE)

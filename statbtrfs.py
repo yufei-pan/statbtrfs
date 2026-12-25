@@ -463,9 +463,10 @@ SBIN_PATH = '/usr/sbin:/sbin:/usr/local/sbin'
 
 def btrfs_not_found():
     """Whether btrfs is missing from PATH (multiCMD's quiet=True hides its own "Command path not found"
-    line). Behind the per-command sudo fallback, sudo's own PATH decides: not checked. run() asks it before any btrfs
-    command, wherever there is a btrfs mount: discovery reads the kernel's fsid, which needs no btrfs."""
-    return not USE_SUDO and shutil.which('btrfs') is None
+    line). run() asks it before any btrfs command, wherever there is a btrfs mount: discovery reads the kernel's fsid,
+    which needs no btrfs. Behind the per-command sudo fallback sudo's own PATH decides, which can name another folder:
+    there only the note of a failed read says it (build_status)."""
+    return shutil.which('btrfs') is None
 
 PROC_MOUNTS = '/proc/self/mounts'
 _MOUNT_ESCAPE_RX = re.compile(r'\\([0-7]{3})')
@@ -1279,7 +1280,9 @@ def build_status(polled):
             untold.append(mounts)
             failures.append(first)
         if not reading.shown:
-            notes.append(f"{RED}Could not fetch complete info for {mounts}{_because(reading.show_said)}. "
+            # sudo asks for a password before it says that it finds no btrfs ("sudo: a password is required")
+            no_btrfs = " (no btrfs on PATH or in /usr/sbin: install btrfs-progs)" if USE_SUDO and btrfs_not_found() else ""
+            notes.append(f"{RED}Could not fetch complete info for {mounts}{_because(reading.show_said)}{no_btrfs}. "
                          f"Skipping...{RESET}")
             failures.append(first)
             continue
@@ -1700,7 +1703,7 @@ def run():
     screen = Screen(redraw=(args.scrub or args.watch) and sys.stdout.isatty())
 
     mounts = find_btrfs_mounts()
-    if mounts and btrfs_not_found():
+    if mounts and not USE_SUDO and btrfs_not_found():
         print(f"{RED}btrfs not found on PATH: install btrfs-progs, or add its directory to PATH.{RESET}")
         return EXIT_FAILURE
     discovered = discover_filesystems(mounts)

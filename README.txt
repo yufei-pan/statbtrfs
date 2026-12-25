@@ -34,8 +34,6 @@ unreadable /proc/self/mountinfo, or a filesystem that could not be asked whether
 read-only, no root); 130 interrupted; 141 the reader of stdout went away (| head).
 
 Known limitations (see docs/limitations.md):
-  - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs missing from sudo's PATH shows as
-    "Could not fetch complete info for <mount>: sudo: a password is required" rather than "btrfs not found".
   - On a terminal, the status and cancel commands and the scrub start run through `sudo -n`, so a sudo that signs
     in with no question (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch
     complete info", "Could not start scrub".
@@ -63,6 +61,9 @@ Upgrading to 0.55 from 0.54:
     <mount>"), or showed one filesystem on two rows where a mount was closed to the user.
   - btrfs is also looked for in /usr/sbin, /sbin and /usr/local/sbin, after PATH. Under cron's PATH (/usr/bin:/bin),
     0.54 said "btrfs not found on PATH" and exited 2 where it is in one of them (EL7, SUSE, Fedora).
+  - Behind the per-command sudo fallback, where none of those has a btrfs, "Could not fetch complete info for
+    <mount>: sudo: a password is required" also says "(no btrfs on PATH or in /usr/sbin: install btrfs-progs)". The
+    exit code stays 2.
 
 Upgrading to 0.54 from 0.53:
   - The embedded multiCMD is now 1.83. It runs whenever the installed multiCMD is older than 1.83, missing, or
