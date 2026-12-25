@@ -173,10 +173,11 @@ def test_watch_reports_a_filesystem_forced_read_only_during_the_run(monkeypatch)
     assert fake.status_polls == 4
 
 
-def test_scrub_does_not_scrub_a_forced_filesystem(monkeypatch, capsys):
+@pytest.mark.parametrize("line", [FORCED, ON_PURPOSE], ids=["mounted-rw", "remounted-ro"])
+def test_scrub_does_not_scrub_a_forced_filesystem(monkeypatch, capsys, line):
     # It would be scrubbed read-only (statvfs says read-only) and could end "finished, OK".
     fake = FakeBtrfs(["/mnt/a", "/mnt/b"], polls=1).install(monkeypatch, statbtrfs)
-    install_mountinfo(monkeypatch, statbtrfs, [FORCED, mountinfo_line("/mnt/b", n=41)])
+    install_mountinfo(monkeypatch, statbtrfs, [line, mountinfo_line("/mnt/b", n=41)])
     code = _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"])
     out = capsys.readouterr().out
     assert [m for m, _ in fake.started] == ["/mnt/b"]

@@ -2,6 +2,18 @@
 
 Approved known limitations and deferrals. Reviewers: read this first, and don't raise these again.
 
+### A btrfs that sudo's PATH lacks is not named behind the sudo fallback
+- Kind: known limitation
+- What the operator sees: run as a non-root user who can't re-exec statbtrfs under sudo, so that each btrfs command runs
+  through `sudo`, with a btrfs that is on the user's PATH or in an sbin folder but not on sudo's PATH (its `secure_path`;
+  /usr/local/sbin on EL7): "Could not fetch complete info for <mount>: sudo: a password is required. Skipping...", exit 2,
+  with no word of the missing btrfs; where sudo remembers a password, "sudo: btrfs: command not found".
+- Why: sudo exits 1, not 127, for a missing command, and wants a password before it says so of one that no rule names.
+  Telling the case apart would take another command and code path (asking sudo's PATH) for a rare setup.
+- Revisit when: someone hits it.
+- Approved: 2026-10-23, the user chose "Known limitation (Recommended)". Narrowed in 0.55: a btrfs that is nowhere on PATH
+  or in the sbin folders is named.
+
 ### On a terminal, a sudo that signs in with no question is refused when it remembers nothing
 - Kind: known limitation
 - What the operator sees: statbtrfs run as a user (not root) through the per-command sudo fallback, on a terminal,
@@ -44,7 +56,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   cancel` ask one, each scrub start with no terminal counts one on sudo 1.9.9 and 1.9.16 (none on 1.8.23 and
   1.9.5), as in 0.46. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
   cron run every 5 minutes can lock it, and on sudo 1.9.9, or with `-s` on three filesystems, a single run can. A
-  NOPASSWD rule, a no-question sign-in and an askpass helper leave none.
+  NOPASSWD rule, a no-question sign-in and an askpass helper leave none (beside a password rule for everything, sudo 1.9.9
+  counts one a run: from its rule above, not measured).
 - Workaround: NOPASSWD for btrfs, or run statbtrfs as root.
 - Why: telling "would ask" from "would not" with no terminal takes one sudo that may ask (and fails, counted);
   asking `sudo -l` first and then always running `sudo -n` measured worse.
@@ -64,8 +77,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
      (as root too, for the aborts): two rows for one filesystem with subvolume mounts, and under `-s` "Scrub already
      running on <mount>; counting it as running" for the second row (`-s -m 1` can start a second scrub of it once the
      first ends). Measured on EL7 under back-to-back device adds with one of four mounts closed to the user and no
-     terminal: 10 of 5,242 runs (0.51: 2 of 4,560); with every mount open none of 45,911. At a terminal none of
-     1,702 (0.54, which did not read an abort again there, beside it: 68 of 1,722, and 52 runs with exit 2).
+     terminal: 10 of 5,242 runs (0.51: 2 of 4,560; Fisher p 0.044, worse than 0.51 in this one setup); with every mount
+     open none of 45,911. At a terminal none of 1,702 (0.54, which did not read an abort again there, beside it: 68 of
+     1,722, and 52 runs with exit 2).
 - Why: sudo's refusal and btrfs's own failure both exit 1, and asking again can count another failed login with
   pam_faillock; telling them apart would mean matching texts that statbtrfs does not control.
 - Revisit when: someone hits it. For (2), also when a mount statbtrfs cannot open is grouped without `filesystem show`

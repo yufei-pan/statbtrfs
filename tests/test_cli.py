@@ -208,7 +208,8 @@ def test_main_exclude_recent_prints_skip(monkeypatch, capsys):
     assert "nothing to do" in out
 
 
-_real_btrfs_not_found = getattr(statbtrfs, "btrfs_not_found", None)  # conftest replaces it for the other tests
+_real_btrfs_not_found = getattr(statbtrfs, "btrfs_not_found", None)  # conftest replaces both for the other tests
+_real_sbin_path = statbtrfs.SBIN_PATH
 
 
 def _only_path(monkeypatch, tmp_path, with_btrfs):
@@ -266,6 +267,7 @@ def test_btrfs_in_an_sbin_folder_is_found_under_crons_path(monkeypatch, capsys, 
         out = capsys.readouterr().out
         assert code == statbtrfs.EXIT_OK and "/dev/sda1" in out, out
         assert set((tmp_path / "ran").read_text().split()) == {runs}
+    assert "/usr/sbin" in _real_sbin_path.split(":")
 
 
 @pytest.mark.parametrize("where, said", [(None, " (no btrfs on PATH or in /usr/sbin: install btrfs-progs)"), ("bin", ""),

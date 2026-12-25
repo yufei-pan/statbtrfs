@@ -519,7 +519,7 @@ class FakeBtrfs:
         monkeypatch.setattr(module, "execute_commands", self.execute_commands)
         monkeypatch.setattr(module, "_run_scrub_cancel", self.run_scrub_cancel)
         monkeypatch.setattr(module.time, "time", self.time)
-        monkeypatch.setattr(module.time, "monotonic", self.time)
+        monkeypatch.setattr(module.time, "monotonic", lambda: self.clock + 10_000)  # a base of its own, as on a host
         monkeypatch.setattr(module.time, "sleep", self.sleep)
         monkeypatch.setattr(module.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
         return self

@@ -381,19 +381,29 @@ def acquire_root(argv):
         print(f"{RED}statbtrfs needs root: run it as root or install sudo.{RESET}")
         sys.exit(EXIT_FAILURE)
     command = [sys.executable, os.path.abspath(__file__)] + list(argv)
+    def passes(options, what):
+        return subprocess.call([sudo] + options + ['--'] + what, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
     # -l: may the user run this exact command? sudo asks on the terminal, not on stdin. It may ask where stdin is the
     # terminal (a background job then stops at the prompt until `fg`, as in 0.45) or statbtrfs is in the terminal's
     # foreground (`statbtrfs </dev/null`, a pipe, nohup in the foreground); elsewhere (cron, ssh without -t,
-    # `statbtrfs </dev/null &` in an interactive shell) never wait for a password: there `sudo -n` runs this script for its
-    # version, as -l passes where a password is still needed (by default one NOPASSWD rule, for btrfs say, is enough).
-    if _stdin_is_terminal() or _in_foreground():
-        check, run_as = [sudo, '-l', '--'] + command, [sudo, '--']
-    else:
-        check, run_as = [sudo, '-n', '--'] + command[:2] + ['-V'], [sudo, '-n', '--']
-    if subprocess.call(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
-        os.execv(sudo, run_as + command)
+    # `statbtrfs </dev/null &` in an interactive shell) never wait for a password.
+    may_ask = _stdin_is_terminal() or _in_foreground()
+    rerun = passes(['-l'] if may_ask else ['-n', '-l'], command)
+    btrfs_alone = False
+    if rerun and not may_ask:
+        # The listing also passes where this script still needs a password (by default one NOPASSWD rule is enough for it).
+        # Where that rule is btrfs's, the per-command way works and the re-exec does not. The listing of btrfs comes first:
+        # it is silent, where sudo logs (and Debian's mails) each command it refuses. -V alone does not tell: a rule that
+        # names this script's arguments refuses it too.
+        show = ['btrfs', 'filesystem', 'show'] + find_btrfs_mounts()[:1]
+        btrfs_alone = (passes(['-n', '-l'], show) and not passes(['-n'], command[:2] + ['-V'])
+                       and passes(['-n'], show))
+    if rerun and not btrfs_alone:
+        os.execv(sudo, [sudo, '--'] + command)
     USE_SUDO = True
-    if not _has_terminal():
+    if btrfs_alone:
+        _PLAIN_SUDO_WITHOUT_TERMINAL = False  # `sudo -n` runs btrfs: what it refuses is not counted as a failed login
+    elif not _has_terminal():
         # No terminal (cron, ssh without -t, mssh): plain sudo can't ask, and where it wants a password PAM counts each
         # refusal as a failed login (pam_faillock locks the account for it); `sudo -n` counts none, but also refuses a
         # sudo that signs in with no question (an ssh agent, Kerberos) or asks an askpass helper. One plain sudo of
@@ -619,13 +629,14 @@ def kernel_fs_info(mount):
             int.from_bytes(args[8:16], sys.byteorder))
 
 def still_mounted(fs):
-    """fs with those of its mounts that still hold it. -w and -s can run for hours: at a mount point unmounted meanwhile,
-    a btrfs it lies in (the root filesystem) would answer in fs's name, and be scrubbed for it. A mount the kernel can't
-    be asked about is kept: the commands tell."""
-    if fs['uuid'] is None:
-        return fs
-    return dict(fs, mounts=[mount for mount in fs['mounts']
-                            if (kernel_fs_info(mount) or (fs['uuid'],))[0] == fs['uuid']])
+    """fs with those of its mounts that still hold it: mounted, and not another filesystem by now. -w and -s can run for
+    hours: at a mount point unmounted meanwhile, a btrfs it lies in (the root filesystem) would answer in fs's name, and be
+    scrubbed for it. Where the kernel can't be asked which filesystem a mount holds, it is kept: the commands tell."""
+    mounted = find_btrfs_mounts()
+    def holds_it(mount):
+        info = kernel_fs_info(mount)
+        return info is None or fs['uuid'] in (None, info[0])
+    return dict(fs, mounts=[mount for mount in fs['mounts'] if mount in mounted and holds_it(mount)])
 
 def kernel_devices(mount):
     """(how many of its devices btrfs does not have open, the names of those it has open, flagged) of the filesystem
@@ -838,17 +849,21 @@ def discover_filesystems(mounts):
     return filesystems
 
 def select_filesystems(filesystems, patterns):
-    """Filesystems that any pattern selects; all if no patterns. A pattern that is a mount point (a slash at its end aside)
-    selects that filesystem alone (`/`, a mount point on every host, none where it is not btrfs), and any other each
-    filesystem it matches a mountpoint of (substring glob)."""
+    """Filesystems that any pattern selects; all if no patterns. A path (a slash at its end aside) that is a btrfs mount point
+    selects that filesystem alone (`/`: the root's, none where it is not btrfs), and any other path the filesystems mounted
+    below it, not a neighbour (/mnt/pool10 for a /mnt/pool1 that is not mounted). Any other pattern selects each filesystem
+    it matches a mountpoint of (substring glob)."""
     if not patterns:
         return list(filesystems)
     mounts = {'/'}.union(*(fs['mounts'] for fs in filesystems))
     def selects(pattern, fs):
-        mount = pattern.rstrip('/') or pattern
-        if mount in mounts:
-            return mount in fs['mounts']
-        return bool(fnmatch.filter([m + '/' for m in fs['mounts']], f'*{pattern}*'))  # (`pool/`, as completion writes it)
+        path = pattern.rstrip('/') or pattern
+        if path in mounts:
+            return path in fs['mounts']
+        if path.startswith('/') and not any(c in path for c in '*?['):
+            return any(m.startswith(path + '/') for m in fs['mounts'])
+        end = '/' if pattern.endswith('/') else ''  # `pool/`, as completion writes it: `?` would match it elsewhere
+        return bool(fnmatch.filter([m + end for m in fs['mounts']], f'*{pattern}*'))
     return [fs for fs in filesystems if any(selects(pattern, fs) for pattern in patterns)]
 
 _SHOW_UUID_RX = re.compile(r'\buuid:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$')
@@ -1687,10 +1702,10 @@ def scrub_interrupted(started, adopted, running, queue, via):
             answer = ""
         if answer.strip().lower() in ("y", "yes"):
             for mount in ours:
-                failed = cancel_scrub(mount)
+                failed = cancel_scrub(via[mount])  # the scrub holds it: the first mount may be gone by now
                 if failed:
                     print(one_line(f"{RED}Could not cancel the scrub on {mount}: {failed.rstrip('.')}.{RESET} "
-                          f"See where it stands with `btrfs scrub status {mount}`."))
+                          f"See where it stands with `btrfs scrub status {via[mount]}`."))
                 else:
                     print(one_line(f"Cancelled scrub on {mount}: it keeps its progress, continue it with "
                           f"`{' '.join(scrub_command('resume', via[mount]))}`."))
@@ -1732,8 +1747,8 @@ def build_parser():
     parser.add_argument("--scrub_command_lockout", dest="scrub_command_lockout", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--color", choices=["auto", "always", "never"], default="auto",
                         help="Colour output: auto (default) on a terminal unless NO_COLOR is set")
-    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone, or patterns for every '
-                        'btrfs mount they are found in. Default="*"')
+    parser.add_argument('pattern',nargs='*',help='Mount points, each for its filesystem alone; other paths, for '
+                        'every btrfs mount below them; or patterns, for every one they are found in. Default="*"')
     parser.add_argument('-V', '--version', action='version', version=f"%(prog)s {version} stat btrfs by pan@zopyr.us")
     return parser
 
@@ -1774,7 +1789,7 @@ def run():
         return EXIT_FAILURE
     discovered = discover_filesystems(mounts)
     filesystems = select_filesystems(discovered, args.pattern)
-    if not filesystems:
+    if not discovered:
         print(f"{RED}No Btrfs mounts found.{RESET}")
         return EXIT_FAILURE
     unmatched = [pattern for pattern in args.pattern if not select_filesystems(discovered, [pattern])]
@@ -1782,6 +1797,9 @@ def run():
         return run_on(filesystems, args, screen)
     # one that is not mounted, or a typo: it was asked for and nothing is checked for it, which is not "healthy"
     note = one_line(f"{RED}Not checked: no btrfs mount matches {', '.join(unmatched)}.{RESET}")
+    if not filesystems:
+        print(note)
+        return EXIT_FAILURE
     if args.scrub or args.watch:
         screen.event(note)  # hours before the end
     code = run_on(filesystems, args, screen)

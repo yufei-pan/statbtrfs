@@ -259,7 +259,7 @@ def test_the_last_poll_of_dash_s_and_dash_w_settles_a_moment(monkeypatch, capsys
 def _on(entry, n):
     """entry (show, stats, kernel[, scrub]) with show's uuid made uuid_for(n): another filesystem."""
     show = [f"Label: 'test'  uuid: {uuid_for(n)}" if line.startswith("Label:") else line for line in entry[0]]
-    return (show,) + tuple(entry[1:])
+    return (statbtrfs.Reply(show, getattr(entry[0], "killed", 0)),) + tuple(entry[1:])
 
 
 # --- what the second read costs ------------------------------------------------------------------------------------

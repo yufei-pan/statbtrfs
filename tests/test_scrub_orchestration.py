@@ -450,7 +450,7 @@ def test_a_failed_status_read_does_not_free_a_max_slot(monkeypatch):
 def test_the_hold_outlasts_a_long_interval(monkeypatch):
     # A reading must hold for the whole hold: the last running reading may be long past.
     fake = FakeBtrfs(
-        ["/mnt/a"], polls=6, old_progs=True, replies={"/mnt/a": [None, SCRUB_FAILED_LOCKED]},
+        ["/mnt/a"], polls=6, old_progs=True, replies={"/mnt/a": [None, None, SCRUB_FAILED_LOCKED]},
     ).install(monkeypatch, statbtrfs)
     _run(monkeypatch, ["-s", "-i", "60"])
     assert fake.state["/mnt/a"] == "finished"
@@ -710,14 +710,14 @@ def test_ctrl_c_cancel_names_the_resume_through_the_mount_that_is_not_read_only(
 
 
 def test_ctrl_c_cancel_that_failed_on_a_filesystem_of_two_mounts_names_its_first(monkeypatch, capsys):
-    # The scrub went through /mnt/b (/mnt/a is read-only) and ended while the question waited: the failure and its
-    # advice name /mnt/a, the filesystem's first mount, as its row does; nothing says it was cancelled.
+    # The scrub went through /mnt/b (/mnt/a is read-only) and ended while the question waited: the cancel and its advice go
+    # through /mnt/b too, which the scrub holds (/mnt/a may be unmounted by then); the filesystem goes by its first mount.
     _mounted(monkeypatch, read_only={"/mnt/a"})
     _interactive(monkeypatch, "y")
     show = make_show(uuid_for(1))
     cm = install_status(monkeypatch, statbtrfs, {m: (show, STATS_ZERO, SCRUB_RUNNING) for m in ("/mnt/a", "/mnt/b")})
-    cancel = ("btrfs", "scrub", "cancel", "/mnt/a")
-    cm.mapping[cancel] = ["ERROR: scrub cancel failed on /mnt/a: not running"]
+    cancel = ("btrfs", "scrub", "cancel", "/mnt/b")
+    cm.mapping[cancel] = ["ERROR: scrub cancel failed on /mnt/b: not running"]
     cm.returncodes[cancel] = 2
     monkeypatch.setattr(statbtrfs, "run_detached", lambda cmd: (0, "scrub started"))
     sleeps = []
@@ -730,11 +730,11 @@ def test_ctrl_c_cancel_that_failed_on_a_filesystem_of_two_mounts_names_its_first
     monkeypatch.setattr(statbtrfs.time, "sleep", sleep)
     assert _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
     out = capsys.readouterr().out
-    assert ("Could not cancel the scrub on /mnt/a: ERROR: scrub cancel failed on /mnt/a: not running."
+    assert ("Could not cancel the scrub on /mnt/a: ERROR: scrub cancel failed on /mnt/b: not running."
             in out.replace(statbtrfs.RESET, ""))
-    assert "See where it stands with `btrfs scrub status /mnt/a`." in out
+    assert "See where it stands with `btrfs scrub status /mnt/b`." in out
     assert "Cancelled scrub" not in out
-    assert ("cmd", ["btrfs", "scrub", "cancel", "/mnt/a"]) in cm.calls
+    assert ("cmd", ["btrfs", "scrub", "cancel", "/mnt/b"]) in cm.calls
 
 
 @pytest.mark.parametrize("reply, said", [

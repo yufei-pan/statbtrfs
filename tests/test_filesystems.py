@@ -56,8 +56,14 @@ def test_select_filesystems_matches_any_mountpoint():
     (["/mnt/pool1/"], ["/mnt/pool1"]),  # as completion writes it; up to 0.54 none
     (["pool1/"], ["/mnt/pool1"]),  # the same of a part of the path
     (["/home"], ["/"]),  # another mount of the same filesystem
-    (["pool1"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),  # no mount point: a substring, as before
-    (["/mnt"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["pool1"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),  # no path: a substring, as before
+    (["ool1?"], ["/mnt/pool10", "/srv/mnt/pool1-old"]),  # `?` is no slash: not /mnt/pool1, which has nothing after it
+    (["ool1[!0]"], ["/srv/mnt/pool1-old"]),
+    (["/mnt/*"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["/mnt"], ["/mnt/pool1", "/mnt/pool10"]),  # a path that is no btrfs mount: what is mounted below it
+    (["/mnt/"], ["/mnt/pool1", "/mnt/pool10"]),
+    (["/srv/mnt/pool1"], []),  # not mounted: not its neighbour, which up to 0.54 was checked and scrubbed for it
+    (["/srv/mnt/pool1/"], []),
     (["/mnt/pool10", "old"], ["/mnt/pool10", "/srv/mnt/pool1-old"]),
     (["*"], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
     ([""], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),

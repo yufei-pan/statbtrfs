@@ -119,26 +119,63 @@ def test_acquire_root_asks_for_a_password_only_where_someone_can_answer(monkeypa
     checks = _sudo_list_returns(monkeypatch, 0, tty=tty, foreground=foreground)
     with pytest.raises(Execv):
         statbtrfs.acquire_root([])
-    assert checks[0][:3] == (["/usr/bin/sudo", "-l", "--"] if asks else ["/usr/bin/sudo", "-n", "--"])
+    assert checks[0][:3] == (["/usr/bin/sudo", "-l", "--"] if asks else ["/usr/bin/sudo", "-n", "-l"])
 
 
-@pytest.mark.parametrize("runs", [True, False], ids=["may", "needs-a-password"])
-def test_with_nobody_to_ask_sudo_runs_the_script_for_its_version_before_the_reexec(monkeypatch, non_root, runs):
-    # sudo's own listing passes where one NOPASSWD rule exists, for btrfs say, though this script needs a password (a user
-    # with a password rule for everything): up to 0.54 the re-exec then failed, exit 1, "problems found", from cron.
-    # Measured on sudo 1.8.23 and 1.9.16: `sudo -n -l -- <script>` 0, `sudo -n -- <script> -V` 1.
-    checks = _sudo_list_returns(monkeypatch, 0 if runs else 1, tty=False, foreground=False)
-    monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: True)
+# The kinds of sudo rule where nobody can type a password: what sudo lists as allowed, and what it runs with no password: "script"
+# (statbtrfs as it runs itself), "version" (it with -V) and "btrfs". One NOPASSWD rule, for anything, is enough for its listing to
+# need no password. Measured on sudo 1.8.23 and 1.9.16.
+SUDO_RULES = {
+    # rule: (listed, runs, statbtrfs runs itself again, how btrfs runs else, refused `sudo -n`, refused plain sudo)
+    "NOPASSWD for all": ("script btrfs", "script version btrfs", True, None, 0, 0),
+    "NOPASSWD for the script": ("script", "script version", True, None, 0, 0),
+    "NOPASSWD for the script with these arguments": ("script", "script", True, None, 0, 0),
+    "NOPASSWD for btrfs": ("btrfs", "btrfs", False, ["sudo"], 0, 0),
+    "password for all": ("", "", False, ["sudo", "-n"], 0, 1),
+    "password for all, NOPASSWD for btrfs": ("script btrfs", "btrfs", False, ["sudo", "-n"], 1, 0),
+    "password for all, NOPASSWD for something else": ("script btrfs", "", True, None, 2, 0),  # the re-exec is refused, as in 0.54
+    "password for all, NOPASSWD for the script": ("script btrfs", "script version", True, None, 0, 0),
+    "password for all, NOPASSWD for the script with these arguments": ("script btrfs", "script", True, None, 2, 0),
+}
+
+
+@pytest.mark.parametrize("rule", sorted(SUDO_RULES))
+def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root, rule):
+    # Each refused `sudo -n` is a line in sudo's log, a mail to root on Debian, and on sudo 1.9.9 a counted failed login; each
+    # refused plain sudo is a counted failed login everywhere (pam_faillock). A rule that worked up to 0.54 gets none.
+    listed, runs, reruns, btrfs, refused_n, refused_plain = SUDO_RULES[rule]
+    script = [sys.executable, os.path.abspath(statbtrfs.__file__)]
+    refused = []
+
+    def call(command, **kw):
+        options, asked = [], command[1:]
+        while asked[0].startswith("-"):
+            options.append(asked.pop(0))
+        what = "btrfs" if asked == ["btrfs", "filesystem", "show", "/mnt/a"] else "version" if asked == script + ["-V"] else "script"
+        assert what != "script" or asked == script + ["-s", "pool"]
+        if "-l" in options:
+            return 0 if what in listed.split() else 1
+        if what in runs.split():
+            return 0
+        refused.append("-n" in options)
+        return 1
+
+    monkeypatch.setattr(statbtrfs.subprocess, "call", call)
+    monkeypatch.setattr(statbtrfs.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(statbtrfs, "_in_foreground", lambda: False)
+    monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
-    script = os.path.abspath(statbtrfs.__file__)
-    if runs:
+    monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
+    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
+    if reruns:
         with pytest.raises(Execv):
             statbtrfs.acquire_root(["-s", "pool"])
-        assert non_root == [("/usr/bin/sudo", ["/usr/bin/sudo", "-n", "--", sys.executable, script, "-s", "pool"])]
+        assert non_root == [("/usr/bin/sudo", ["/usr/bin/sudo", "--"] + script + ["-s", "pool"])]
     else:
         statbtrfs.acquire_root(["-s", "pool"])
-        assert non_root == [] and statbtrfs.USE_SUDO is True  # each btrfs command through sudo, which the rule allows
-    assert checks == [["/usr/bin/sudo", "-n", "--", sys.executable, script, "-V"]]
+        assert non_root == []
+        assert statbtrfs._as_root(["btrfs", "device", "stats", "/mnt/a"]) == btrfs + ["btrfs", "device", "stats", "/mnt/a"]
+    assert (refused.count(True), refused.count(False)) == (refused_n, refused_plain)
 
 
 @pytest.mark.parametrize("foreground,asks", [(True, True), (False, False)], ids=["foreground", "background"])
@@ -148,7 +185,7 @@ def test_acquire_root_with_no_stdin_is_not_a_terminal_input(monkeypatch, non_roo
     monkeypatch.setattr(statbtrfs.sys, "stdin", None)
     with pytest.raises(Execv):
         statbtrfs.acquire_root([])
-    assert checks[0][:3] == (["/usr/bin/sudo", "-l", "--"] if asks else ["/usr/bin/sudo", "-n", "--"])
+    assert checks[0][:3] == (["/usr/bin/sudo", "-l", "--"] if asks else ["/usr/bin/sudo", "-n", "-l"])
 
 
 def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, terminal):
@@ -180,7 +217,7 @@ def test_with_no_terminal_one_plain_sudo_decides_how_the_commands_run(monkeypatc
 
     def call(command, **kw):
         checks.append(command)
-        return 1 if "-V" in command else runs  # the re-exec check is refused; the plain sudo answers `runs`
+        return 1 if "-l" in command else runs  # the re-exec check is refused; the plain sudo answers `runs`
 
     monkeypatch.setattr(statbtrfs.subprocess, "call", call)
     monkeypatch.setattr(statbtrfs.sys.stdin, "isatty", lambda: False, raising=False)
@@ -190,7 +227,7 @@ def test_with_no_terminal_one_plain_sudo_decides_how_the_commands_run(monkeypatc
     monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
     monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
     statbtrfs.acquire_root(["-s"])
-    assert checks[0][:3] == ["/usr/bin/sudo", "-n", "--"]
+    assert checks[0][:3] == ["/usr/bin/sudo", "-n", "-l"]
     assert checks[1:] == [["/usr/bin/sudo", "btrfs", "filesystem", "show", "/mnt/a"]]
     seen = []
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", _fake_run_command(seen))
@@ -213,7 +250,7 @@ def test_with_no_terminal_and_no_btrfs_mount_there_is_no_probe(monkeypatch, non_
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: [])
     statbtrfs.acquire_root([])
-    assert [c[:3] for c in checks] == [["/usr/bin/sudo", "-n", "--"]]
+    assert [c[:3] for c in checks] == [["/usr/bin/sudo", "-n", "-l"]]
     assert statbtrfs.USE_SUDO is True
 
 
@@ -363,7 +400,7 @@ def test_in_foreground_on_a_real_terminal():
 
 def test_btrfs_replies_carry_stderr_after_stdout(monkeypatch):
     # `btrfs scrub status` that fails to read part way exits 0 and says so only on stderr.
-    from fakes import SCRUB_FAILED_READ_MODERN, SHOW_SINGLE, STATS_ZERO
+    from fakes import SCRUB_FAILED_READ_MODERN, SHOW_SINGLE, STATS_ZERO, install_mounts
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     stdout = {"show": SHOW_SINGLE, "stats": STATS_ZERO, "status": SCRUB_FAILED_READ_MODERN[:-1]}
     stderr = {"status": SCRUB_FAILED_READ_MODERN[-1:]}
@@ -378,6 +415,7 @@ def test_btrfs_replies_carry_stderr_after_stdout(monkeypatch):
 
     monkeypatch.setattr(statbtrfs.multiCMD, "run_commands", run_commands)
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", run_command)
+    install_mounts(monkeypatch, statbtrfs, ["/dev/sdx /mnt/a btrfs rw 0 0"])
     fs = {"uuid": None, "mounts": ["/mnt/a"]}
     status = statbtrfs.build_status(statbtrfs.poll_filesystems([fs]))
     assert status.scrubs["/mnt/a"]["scrub_status"] == "unknown"

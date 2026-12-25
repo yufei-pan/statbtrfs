@@ -5,6 +5,7 @@ import pytest
 
 import statbtrfs
 from fakes import (
+    SCRUB_ABORTED,
     SCRUB_FINISHED_ERRORS,
     SCRUB_FINISHED_OK,
     SHOW_DEGRADED,
@@ -451,11 +452,12 @@ def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, whole):
         done = subprocess.run([sys.executable, "-c", _A_WIDE_TABLE, os.path.dirname(os.path.abspath(statbtrfs.__file__))],
                               stdin=slave, env=env, stdout=subprocess.PIPE if to == "pipe" else slave,
                               stderr=subprocess.PIPE, timeout=60)
+        assert done.returncode == 0, done.stderr  # before the read, which waits for ever where nothing was written
         out = done.stdout if to == "pipe" else os.read(master, 65536)
     finally:
         os.close(master)
         os.close(slave)
-    assert done.returncode == 0 and b"mount" in out, done.stderr
+    assert b"mount" in out, done.stderr
     assert (b"path" * 20 + b"END" in out) is whole
 
 
@@ -469,16 +471,19 @@ ODD_NAMES = {r"/mnt/two\012lines": r"/mnt/two\nlines", "/mnt/\x1b[2Jcleared": r"
 def test_a_name_is_shown_on_one_line_whatever_it_holds(monkeypatch, capsys, line, shown, argv):
     # Up to 0.54 a line break split the table and the notes, and a name that is not UTF-8 ended the run in a traceback.
     mount = statbtrfs.parse_proc_mounts([f"/dev/sdx {line} btrfs rw 0 0"])[0]
-    fake = FakeBtrfs([mount], polls=1, errors=[mount]).install(monkeypatch, statbtrfs)
+    aborted = {} if argv else {mount: [SCRUB_ABORTED]}  # the table: a note names it, the last scrub did not complete
+    fake = FakeBtrfs([mount], polls=1, errors=[mount], replies=aborted).install(monkeypatch, statbtrfs)
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",
                         lambda rows, header=None, **k: "\n".join("|".join(row) for row in rows))
     commands = []
     execute = fake.execute_commands
     monkeypatch.setattr(statbtrfs, "execute_commands", lambda given: commands.extend(given) or execute(given))
-    assert _run(monkeypatch, argv + ["--color", "always"], table=False) in (statbtrfs.EXIT_OK, statbtrfs.EXIT_PROBLEMS)
+    assert _run(monkeypatch, argv + ["--color", "always"], table=False) == (
+        statbtrfs.EXIT_PROBLEMS if argv else statbtrfs.EXIT_FAILURE)
     out = capsys.readouterr().out
     out.encode("utf-8")  # as a terminal takes it
     assert shown in out and mount not in out
+    assert argv or f"The last scrub of {shown} did not complete" in out
     assert all(line.isprintable() for line in statbtrfs._COLOR_RX.sub("", out).split("\n")), out
     assert {command[-1] for command in commands} == {mount}  # btrfs gets the name itself
 
@@ -487,8 +492,9 @@ def test_a_name_is_shown_on_one_line_whatever_it_holds(monkeypatch, capsys, line
     (["/mnt/a", "backup"], statbtrfs.EXIT_FAILURE, 1),
     (["/mnt/a", "backup", "/mnt/b"], statbtrfs.EXIT_PROBLEMS, 1),  # a problem comes before what was not checked
     (["-s", "-i", "1", "--scrub-command-lockout", "0", "/mnt/a", "backup"], statbtrfs.EXIT_FAILURE, 2),  # as it starts, too
+    (["backup"], statbtrfs.EXIT_FAILURE, 1),  # up to 0.54 "No Btrfs mounts found.", which is not so
     (["/mnt/a"], statbtrfs.EXIT_OK, 0),
-], ids=["table", "problem", "scrub", "all-there"])
+], ids=["table", "problem", "scrub", "nothing-else", "all-there"])
 def test_a_pattern_that_matches_no_mount_is_named_and_not_healthy(monkeypatch, capsys, argv, code, notes):
     # `statbtrfs tank backup` with backup not mounted: up to 0.54 tank's row, no word of backup, and exit 0.
     FakeBtrfs(["/mnt/a", "/mnt/b"], polls=1, finished=["/mnt/b"], errors=["/mnt/b"]).install(monkeypatch, statbtrfs)

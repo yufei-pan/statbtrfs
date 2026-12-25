@@ -13,23 +13,36 @@ from fakes import NO_ERRORS, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, Fake
 OUTER, USB = uuid_for(1), uuid_for(2)
 SICK = (0, 0, 0, 40, 0)
 execute_commands = statbtrfs.execute_commands
+# What answers at a mount point of the second filesystem once it is unmounted.
+LEFT = ["on-a-btrfs-root", "on-an-xfs-root", "another-btrfs-mounted-there"]
 
 
-def _run(monkeypatch, capsys, tmp_path, argv, unmounted, counters=SICK, usb=("/mnt/usb",)):
+def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left=LEFT[0]):
     """main(argv) with unmounted (mount points of the second filesystem) unmounted after 3 s. A scrub runs for 5 s, and under -w
     one of /mnt runs from the start. Returns (code, rows of the last table, [(path, fsid) scrubbed], output lines, every
     command)."""
     kernel = FakeKernel(dict({"/mnt": OUTER}, **{mount: USB for mount in usb}), devices={
-        OUTER: {1: ("/dev/sda2", NO_ERRORS)}, USB: {1: ("/dev/sdb1", counters)}})
-    install_mounts(monkeypatch, statbtrfs, [f"/dev/sdx {mount} btrfs rw 0 0" for mount in kernel.mounts])
+        OUTER: {1: ("/dev/sda2", NO_ERRORS)}, USB: {1: ("/dev/sdb1", SICK)}})
+    listed = {mount: f"/dev/sdx {mount} btrfs rw 0 0" for mount in kernel.mounts}
+    monkeypatch.setattr(statbtrfs, "read_proc_mounts", lambda: list(listed.values()))
     kernel.install(monkeypatch, tmp_path)
+    # the other filesystem has a device missing, so that nothing of it can be taken for the second one's
+    monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: (
+        int(mount in usb and kernel.mounts.get(mount) != USB), [], True))
     clock, scrubbed, commands, tables = [1_000_000.0], [], [], []
     ends = {OUTER: clock[0] + 5} if "-w" in argv else {}  # {fsid: when its scrub ends}
 
     def sleep(seconds):
         clock[0] += seconds
         if clock[0] >= 1_000_003:
-            kernel.mounts.update({mount: OUTER for mount in unmounted})
+            for mount in unmounted:
+                if left != "another-btrfs-mounted-there":
+                    listed.pop(mount, None)
+                if left == "on-an-xfs-root":
+                    kernel.mounts.pop(mount, None)
+                    kernel.not_btrfs.add(mount)
+                else:
+                    kernel.mounts[mount] = OUTER
 
     def start(command):
         fsid = kernel.mounts[command[-1]]
@@ -72,15 +85,17 @@ def test_a_filesystem_still_mounted_is_read_and_scrubbed(monkeypatch, capsys, tm
     assert scrubbed == ([] if "-w" in argv else [("/mnt", OUTER), ("/mnt/usb", USB)])
 
 
-def test_watch_says_that_a_filesystem_is_no_longer_mounted(monkeypatch, capsys, tmp_path):
-    code, rows, _scrubbed, out, _commands = _run(monkeypatch, capsys, tmp_path, ["-w", "-i", "1"], ["/mnt/usb"])
+@pytest.mark.parametrize("left", LEFT)
+def test_watch_says_that_a_filesystem_is_no_longer_mounted(monkeypatch, capsys, tmp_path, left):
+    code, rows, _scrubbed, out, _commands = _run(monkeypatch, capsys, tmp_path, ["-w", "-i", "1"], ["/mnt/usb"], left=left)
     assert code == statbtrfs.EXIT_FAILURE, out
     assert [row[0] for row in rows] == ["/mnt"]
     assert GONE in out
 
 
-def test_a_queued_scrub_of_a_filesystem_no_longer_mounted_starts_on_no_other(monkeypatch, capsys, tmp_path):
-    code, rows, scrubbed, out, _commands = _run(monkeypatch, capsys, tmp_path, SCRUB, ["/mnt/usb"])
+@pytest.mark.parametrize("left", LEFT)
+def test_a_queued_scrub_of_a_filesystem_no_longer_mounted_starts_on_no_other(monkeypatch, capsys, tmp_path, left):
+    code, rows, scrubbed, out, _commands = _run(monkeypatch, capsys, tmp_path, SCRUB, ["/mnt/usb"], left=left)
     assert scrubbed == [("/mnt", OUTER)], out
     assert code == statbtrfs.EXIT_FAILURE, out
     assert [row[0] for row in rows] == ["/mnt"]
@@ -88,18 +103,22 @@ def test_a_queued_scrub_of_a_filesystem_no_longer_mounted_starts_on_no_other(mon
     assert "  /mnt/usb: failed to start: no longer mounted" in out
 
 
-def test_a_filesystem_with_another_mount_left_is_read_and_scrubbed_through_that_one(monkeypatch, capsys, tmp_path):
-    code, rows, scrubbed, out, commands = _run(monkeypatch, capsys, tmp_path, SCRUB, ["/mnt/usb"], usb=("/mnt/usb", "/mnt/usb2"),
-                                               counters=NO_ERRORS)
+@pytest.mark.parametrize("left", LEFT)
+def test_a_filesystem_with_another_mount_left_is_read_and_scrubbed_through_that_one(monkeypatch, capsys, tmp_path, left):
+    # Its devices, its errors and its scrub: its own, all through the mount that is left.
+    code, rows, scrubbed, out, commands = _run(monkeypatch, capsys, tmp_path, SCRUB, ["/mnt/usb"],
+                                               usb=("/mnt/usb", "/mnt/usb2"), left=left)
     assert scrubbed == [("/mnt", OUTER), ("/mnt/usb2", USB)], out
-    assert code == statbtrfs.EXIT_OK, out
-    assert [row[0] for row in rows] == ["/mnt", "/mnt/usb, /mnt/usb2"]
+    assert code == statbtrfs.EXIT_PROBLEMS, out
+    assert [(row[0], row[1], row[6]) for row in rows] == [
+        ("/mnt", "/dev/sda2", "0"), ("/mnt/usb, /mnt/usb2", "/dev/sdb1", "40")]
     assert commands[-1][-1] == "/mnt/usb2"
 
 
-def test_a_mount_the_kernel_cannot_be_asked_about_is_left_to_the_commands():
+def test_a_mount_the_kernel_cannot_be_asked_about_is_left_to_the_commands(monkeypatch):
     # Behind the per-command sudo fallback a sudoers rule can name the filesystem's first mount, closed to the user.
     fs = {"uuid": USB, "mounts": ["/mnt/usb", "/mnt/usb2"]}
+    install_mounts(monkeypatch, statbtrfs, [f"/dev/sdx {mount} btrfs rw 0 0" for mount in fs["mounts"]])
     assert statbtrfs.still_mounted(fs) == fs  # conftest: the kernel answers for no mount
 
 
