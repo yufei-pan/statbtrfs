@@ -76,6 +76,9 @@ Upgrading to 0.55 from 0.54:
   - -s no longer takes an older scrub's record, or none, for its own scrub's result: where btrfs can't write its record
     (/var/lib/btrfs full or read-only), the end says "btrfs kept no record of this scrub", exit 2. 0.54 ended with "All
     scrubs finished.", exit 0. Each run asks for the records once more, before the first start.
+  - A filesystem that btrfs forced read-only after an error is also reported once somebody has remounted it read-only
+    (`mount -o remount,ro`): 0.54 took it for one mounted read-only, healthy where no error counter had gone up, and -s
+    scrubbed it.
   - A pattern that matches no btrfs mount (a filesystem that is not mounted, a typo) is named at the end, "Not checked:
     no btrfs mount matches backup.", and the exit code is 2 where nothing worse was found. 0.54 said nothing and exited 0
     where another pattern matched. A shell's `/mnt/*` names each folder there, so statbtrfs `/mnt/*` exits 2 where one of

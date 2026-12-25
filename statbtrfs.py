@@ -521,9 +521,9 @@ def read_mountinfo(path=PROC_MOUNTINFO):
     except OSError:
         return None
 
-def parse_forced_read_only(lines):
-    """btrfs mountpoints mounted read-write on a filesystem that is read-only."""
-    forced = set()
+def parse_read_only(lines):
+    """{mountpoint: whether it is mounted read-write} of the btrfs mounts whose filesystem is read-only."""
+    read_only = {}
     for line in lines:
         fields = line.split(' ')
         try:
@@ -532,23 +532,26 @@ def parse_forced_read_only(lines):
             fstype, super_options = fields[dash + 1], fields[dash + 3].split(',')
         except (ValueError, IndexError):
             continue
-        if fstype == 'btrfs' and fields[5].split(',')[0] == 'rw' and super_options[0] == 'ro':
-            forced.add(_MOUNT_ESCAPE_RX.sub(lambda m: chr(int(m.group(1), 8)), fields[4]))
-    return forced
+        if fstype == 'btrfs' and super_options[0] == 'ro':
+            mount = _MOUNT_ESCAPE_RX.sub(lambda m: chr(int(m.group(1), 8)), fields[4])
+            read_only[mount] = fields[5].split(',')[0] == 'rw'
+    return read_only
 
-def forced_read_only_mounts():
-    """parse_forced_read_only() of this process's mountinfo, or None if it could not be read."""
+def read_only_mounts():
+    """parse_read_only() of this process's mountinfo, or None if it could not be read."""
     lines = read_mountinfo()
-    return None if lines is None else parse_forced_read_only(lines)
+    return None if lines is None else parse_read_only(lines)
 
-# A mount that is read-write on a read-only filesystem is forced only if btrfs says so: `mount -o remount,ro` of
-# one mount of several leaves the others looking the same in mountinfo. BTRFS_IOC_START_SYNC (_IOR(0x94, 24, __u64))
+# A filesystem that is read-only is forced only if btrfs says so. mountinfo does not tell: a mount that is read-write on it
+# looks forced, but `mount -o remount,ro` of one mount of several leaves the others so; and a forced one that is then
+# remounted read-only (which btrfs accepts) looks like one mounted `-o ro`. BTRFS_IOC_START_SYNC (_IOR(0x94, 24, __u64))
 # starts a commit of the running transaction without waiting for it. A filesystem in btrfs's error state refuses
-# every transaction with EROFS (join_transaction, v3.10 and master); a filesystem read-only by a remount has no
+# every transaction with EROFS (join_transaction, v3.10 and master); a filesystem read-only by a mount option has no
 # transaction to commit and returns success, so the call changes nothing on a read-only filesystem. Measured on
-# EL7 (3.10.0-1160.119.1): forced EROFS; a mount beside a remount, and `-o ro`, success. Decided by the errno only.
+# EL7 (3.10.0-1160.119.1) and 6.1: forced, and then remounted read-only, EROFS; `-o ro`, and a remount of a healthy one,
+# success; on EL7 also a mount beside a remount, success. Decided by the errno only.
 BTRFS_IOC_START_SYNC = 0x80089418
-UNTOLD = "untold"  # a forced-state value: a candidate that the ioctl could not tell about
+UNTOLD = "untold"  # a forced-state value: it looks forced, and the ioctl could not tell
 
 def start_sync_errno(mount):
     """0 if BTRFS_IOC_START_SYNC on mount succeeds, else its errno (that of open() if mount can't be opened)."""
@@ -564,21 +567,18 @@ def start_sync_errno(mount):
     finally:
         os.close(fd)
 
-def forced_state(fs, candidates):
-    """Whether filesystem fs is forced read-only: True, False, or UNTOLD. candidates: the mountpoints that read
-    read-write on a read-only filesystem. The ioctl answers for the whole filesystem, so the first definite answer
-    decides: the candidates are asked first, then its other mounts (one may not open for this user: a mode 700
-    root gives EACCES while another mount answers)."""
-    asked = [m for m in fs['mounts'] if m in candidates]
-    if not asked:
-        return False
-    for mount in asked + [m for m in fs['mounts'] if m not in candidates]:
+def forced_state(fs, read_only):
+    """Whether btrfs forced filesystem fs read-only: True, False, or UNTOLD. read_only: parse_read_only(). The ioctl answers
+    for the whole filesystem, so the first definite answer decides (one mount may not open for this user: a mode 700 root
+    gives EACCES while another mount answers). Where none answers, one mounted read-write looks forced: UNTOLD."""
+    asked = [m for m in fs['mounts'] if m in read_only]
+    for mount in asked:
         error = start_sync_errno(mount)
         if error == errno.EROFS:
             return True
         if error == 0:
             return False
-    return UNTOLD
+    return UNTOLD if any(read_only[m] for m in asked) else False
 
 # btrfs-progs 4.9.1's `btrfs filesystem show` calls a device missing only when the path the kernel remembers for it does
 # not open, so a device btrfs does not have, at a path that still opens, is shown present: a device wiped while
@@ -1255,7 +1255,7 @@ def poll_once(filesystems):
             commands += [["btrfs", "filesystem", "show", mount], ["btrfs", "device", "stats", mount]]
         commands.append(["btrfs", "scrub", "status", mount])
     outputs = iter(execute_commands(commands))
-    forced = forced_read_only_mounts()  # after the commands: as new as they are
+    read_only = read_only_mounts()  # after the commands: as new as they are
     polled = []
     for fs, mounted, reading in zip(filesystems, asked, readings):
         if reading is NOT_MOUNTED:
@@ -1263,7 +1263,7 @@ def poll_once(filesystems):
             continue
         if reading is None:
             reading = command_reading(next(outputs), next(outputs))
-        polled.append((fs, reading, next(outputs), None if forced is None else forced_state(mounted, forced),
+        polled.append((fs, reading, next(outputs), None if read_only is None else forced_state(mounted, read_only),
                        read_kernel_devices(mounted)))
     return polled
 
@@ -1318,9 +1318,9 @@ def build_status(polled):
         # Whether it was forced read-only does not depend on the reading: apply it to every filesystem.
         if forced is True:
             problems.append(first)
-            notes.append(f"{RED}{mounts}: read-only, though mounted read-write, so it takes no writes: btrfs does this "
-                         f"after an error (\"forced readonly\" in `dmesg`). Once the cause is fixed, unmount and mount "
-                         f"it again, or reboot: btrfs refuses a remount read-write after an error.{RESET}")
+            notes.append(f"{RED}{mounts}: read-only, and takes no writes: btrfs forced it so after an error (\"forced "
+                         f"readonly\" in `dmesg`). Once the cause is fixed, unmount and mount it again, or reboot: "
+                         f"btrfs refuses a remount read-write after an error.{RESET}")
         elif forced is None:
             unchecked = True
             failures.append(first)
@@ -1554,7 +1554,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             mounted = still_mounted(fs)
             if not mounted['mounts']:
                 state, message = 'failed', NOT_MOUNTED.show_said
-            elif forced_state(mounted, forced_read_only_mounts() or set()) is True:
+            elif forced_state(mounted, read_only_mounts() or {}) is True:
                 state, message = 'failed', "forced read-only after an error; not started by this run"
             else:
                 via[mount] = scrub_mount(mounted)
