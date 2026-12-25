@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+
 import pytest
 
 import statbtrfs
@@ -303,3 +307,29 @@ def test_ctrl_c_outside_scrub_and_watch_exits_130_quietly(monkeypatch, capsys):
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_INTERRUPTED == 130
     assert "Traceback" not in capsys.readouterr().err
+
+
+_SCRUB_ONE_MOUNT = """
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+import statbtrfs
+statbtrfs.read_proc_mounts = lambda: ["/dev/sdx /nonexistent/a btrfs rw 0 0"]
+statbtrfs.read_mountinfo = lambda path=None: []
+statbtrfs._is_root = lambda: True
+sys.exit(statbtrfs.main())
+"""
+
+
+def test_a_parent_that_ignores_sigchld_hides_no_failed_command(tmp_path):
+    # It is ignored through exec too, and the kernel then drops a command's exit status: without main()'s first line every
+    # btrfs command counts as one that worked, and -s says "Started scrub" of one that btrfs refused.
+    (tmp_path / "btrfs").write_text("#!/bin/sh\necho 'ERROR: refused' >&2\nexit 1\n")
+    (tmp_path / "btrfs").chmod(0o755)
+    env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    ignore = "import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])"
+    done = subprocess.run([sys.executable, "-c", ignore, sys.executable, "-c", _SCRUB_ONE_MOUNT,
+                           os.path.dirname(os.path.abspath(statbtrfs.__file__)),
+                           "-s", "-i", "0", "--scrub-command-lockout", "0", "--color", "never"],
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+    assert "Could not start scrub on /nonexistent/a: ERROR: refused\n" in done.stdout, done.stdout + done.stderr
+    assert "Started" not in done.stdout and done.returncode == statbtrfs.EXIT_FAILURE

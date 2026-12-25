@@ -76,6 +76,8 @@ Upgrading to 0.55 from 0.54:
   - A `btrfs device stats` that a signal killed part way is read again, and is a failed read, exit 2, where that one is
     killed too.
   - A filesystem with a no-break or a wide space in its mount point (from a label): 0.54 left it out.
+  - A scrub that btrfs refuses to start, where the program that started statbtrfs ignores SIGCHLD: 0.54 said "Started scrub" and
+    showed the last record as its result.
   Works now:
   - btrfs is found in /usr/sbin, /sbin and /usr/local/sbin too, after PATH. Under cron's PATH 0.54 said "btrfs not found on
     PATH", exit 2 (EL7, SUSE, Fedora).

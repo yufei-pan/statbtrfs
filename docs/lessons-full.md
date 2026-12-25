@@ -131,3 +131,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: `statbtrfs -s -d 7` beside another reader of the status file scrubbed a filesystem again that was scrubbed within the 7 days, for hours, without a word why; and where /var/lib/btrfs was full or read-only, -s took an older record for its own scrub's, "All scrubs finished.", exit 0.
 - Original design was wrong because: 0.41 made the table's reads repeat and left these two, which are not shown and so were not thought of as reads.
 - Lesson: the rule for a tool's momentary failure belongs to every read of it, first of all to one that decides what is done.
+
+## 2026-12-25 statbtrfs 0.55: a program sets the signals it depends on
+- Changed: `main()` first sets SIGCHLD to its default. A library caller's own setting is left as it is.
+- Why we had to change: started by a program that ignores SIGCHLD, statbtrfs ignores it too, and the kernel drops the exit status of each command it runs: every one that ran counted as exit 0. -s said "Started scrub" of one that btrfs had refused, and a Ctrl-C "Cancelled scrub" whatever btrfs answered.
+- Original design was wrong because: it took the signals for being at their defaults, and they are what the parent left.
+- Lesson: a program that reads exit statuses sets SIGCHLD to its default as its first step. Do it in the program, not in a library, whose caller may use the signal.

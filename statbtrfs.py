@@ -10,6 +10,7 @@ import sys
 import fnmatch
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from collections import namedtuple
@@ -1807,6 +1808,9 @@ def build_parser():
     return parser
 
 def main():
+    # Where the program that started statbtrfs ignores SIGCHLD, so does statbtrfs, and the kernel drops each command's exit
+    # status: all of them would count as ones that worked.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     try:
         return run()
     except KeyboardInterrupt:  # outside -s / -w, whose own handlers catch first
