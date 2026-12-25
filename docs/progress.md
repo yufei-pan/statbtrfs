@@ -14,6 +14,8 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 
 - **Ideas for a later version** (from the 0.52 design, 2026-11-30, not asked): (1) statfs's `f_fsid` for a mount that does not open; (2) keep a reply that was whole in the first read when the read again's is not. State: measured (dc053sb, 2026-12-01), not recommended: (1) holds on both kernels but needs a second route on Python 3.6 and only removes Q2's split, seen only in the loop; (2) would cut about a third of root's exit 2s in the loop, and 0.53 removes all of them where a mount opens. Not planned; kept here until the user says drop.
 
+- **Left for the version after 0.55** (other readers, looked up in its code on 2026-12-25; what is small of theirs goes into 0.55): at a terminal, where `btrfs` needs a password and another rule needs none, sudo is never asked and the run ends with exit code 2, and without a terminal with 1 (a known limitation to propose for the latter); a mount that another one covers, or that is a single file, is still used, and one that a mount over its parent folder hides is never checked, with exit code 0; off a terminal `-s` and `-w` write the whole table at every look, about 1 MB an hour. State: not started. From: the user, 2026-12-25, typed to chief: "for the reviews and unfinished works, I think we should still finish them."
+
 ### Standing rows
 - **Deferred work** is in `docs/limitations.md` (entries of kind "deferred"); each names when it is revisited.
 
