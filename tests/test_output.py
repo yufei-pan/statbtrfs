@@ -18,6 +18,7 @@ from fakes import (
     SCRUB_FAILED_LOCKED_WARNING,
     SCRUB_FAILED_READ,
     SCRUB_FAILED_READ_MODERN,
+    SCRUB_NEVER,
     SCRUB_OLD_INTERRUPTED,
     FakeBtrfs,
     install_status,
@@ -232,13 +233,17 @@ def test_device_stats_of_every_device_need_no_note(monkeypatch, capsys, show, st
 
 
 def test_scrub_run_does_not_end_green_over_unreadable_device_stats(monkeypatch, capsys):
-    install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), [], SCRUB_FINISHED_OK)})
+    replies = install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), [], SCRUB_NEVER)})
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)
-    monkeypatch.setattr(statbtrfs, "run_detached", lambda cmd: (0, "scrub started"))
+
+    def start(command):
+        replies.mapping[("btrfs", "scrub", "status", "/mnt/a")] = SCRUB_FINISHED_OK
+        return 0, "scrub started"
+    monkeypatch.setattr(statbtrfs, "run_detached", start)
     assert _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"]) == statbtrfs.EXIT_FAILURE
     out = capsys.readouterr().out
     assert "Could not read the device stats of /mnt/a." in out
-    assert "All scrubs finished." not in out
+    assert "Scrubs ended; some checks could not be made: see the notes above." in out
 
 
 # A one-shot read that lands on a collision with another reader, or on the moment a scrub ends, reads again.

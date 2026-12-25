@@ -132,12 +132,13 @@ MOMENTS = {  # (show, stats, kernel) of the moment, and whether the second read 
 CLOCK_START = statbtrfs.parse_scrub_time_to_epoch(SCRUB_TIME_BASIC) + 24 * 3600
 
 
-def _run(monkeypatch, capsys, polls, argv=()):
+def _run(monkeypatch, capsys, polls, argv=(), record=None):
     """Run statbtrfs (main()) with polls {mount: [(show, stats, kernel) or (show, stats, kernel, scrub), ...]}: a
     filesystem's first read, second read and so on (a read: a batch of commands with its `device stats` in it, and the
     kernel asked after it); the last repeats, and the scrub status is SCRUB_FINISHED_OK unless given. A command outside a
-    read (the discovery's show, -d's scrub status) gets the reply of the read to come. Returns a namespace: code, rows,
-    out (the output's lines), batches (the mounts each read held), events ("read" and "wait" in order), waits."""
+    read (the discovery's show, the scrub status that -d and -s ask for first) gets the reply of the read to come, or, for
+    the scrub status of a mount in record ({mount: reply}), that one. Returns a namespace: code, rows, out (the output's
+    lines), batches (the mounts each read held), events ("read" and "wait" in order), waits."""
     mounts = sorted(polls)
     install_mounts(monkeypatch, statbtrfs, [f"/dev/sd{chr(97 + n)} {mount} btrfs rw 0 0" for n, mount in
                                             enumerate(mounts)])
@@ -159,6 +160,8 @@ def _run(monkeypatch, capsys, polls, argv=()):
         for command in commands:
             mount = command[-1]
             show, stats, _kernel, scrub = poll(mount, reads[mount] - 1 if mount in batch else reads[mount])
+            if mount not in batch:
+                scrub = (record or {}).get(mount, scrub)
             replies.append(reply({"show": show, "stats": stats, "status": scrub}[command[2]]))
         return replies
 
@@ -213,9 +216,10 @@ def test_dash_d_settles_a_moment_at_its_start(monkeypatch, capsys, moment):
 def test_dash_d_settles_a_moment_at_the_end_of_dash_s_and_dash_w(monkeypatch, capsys, moment, mode):
     # /mnt/b is skipped (scrubbed a day ago) and checked at the start and again at the end, where the moment lands.
     # /mnt/a is scrubbed (-s) or followed (-w) meanwhile.
-    polls = {"/mnt/a": [HEALTHY + (SCRUB_NEVER,), HEALTHY + (SCRUB_RUNNING,), HEALTHY],
+    polls = {"/mnt/a": [HEALTHY + (SCRUB_RUNNING,), HEALTHY],
              "/mnt/b": [_on(HEALTHY, 2), _on(MOMENTS[moment][0], 2), _on(HEALTHY, 2)]}
-    run = _run(monkeypatch, capsys, polls, [mode, "-d", "7", "-i", "1", "--scrub-command-lockout", "0"])
+    run = _run(monkeypatch, capsys, polls, [mode, "-d", "7", "-i", "1", "--scrub-command-lockout", "0"],
+               record={"/mnt/a": SCRUB_NEVER})
     assert run.code == statbtrfs.EXIT_OK, run.out
     assert _clean(run), run.out
     assert run.batches[-2:] == [["/mnt/b"], ["/mnt/b"]]  # the end's check, and its second read
@@ -246,7 +250,7 @@ def test_the_last_poll_of_dash_s_and_dash_w_settles_a_moment(monkeypatch, capsys
     # sets the exit code.
     first, _ = MOMENTS[moment]
     run = _run(monkeypatch, capsys, {"/mnt/a": [HEALTHY + (SCRUB_RUNNING,), first, HEALTHY]},
-               [mode, "-i", "1", "--scrub-command-lockout", "0"])
+               [mode, "-i", "1", "--scrub-command-lockout", "0"], record={"/mnt/a": SCRUB_NEVER})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 3), run.out
     assert _clean(run), run.out
     assert "missing" not in run.rows[-1][1]

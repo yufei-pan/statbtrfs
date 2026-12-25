@@ -29,10 +29,11 @@ options:
   -V, --version         show program's version number and exit
 
 Exit status: 0 healthy; 1 problems found (device errors, scrub errors, missing devices, or a
-filesystem forced read-only after an error); 2 the check failed (no matching mounts, an unreadable
-filesystem, a scrub status or device stats that could not be read, a scrub that did not complete, an
-unreadable /proc/self/mountinfo, or a filesystem that could not be asked whether it was forced
-read-only, no root); 130 interrupted; 141 the reader of stdout went away (| head).
+filesystem forced read-only after an error); 2 the check failed (no btrfs mount, or a pattern that matches
+none, an unreadable filesystem, a scrub status or device stats that could not be read, a scrub that did
+not complete or left no record, an unreadable /proc/self/mountinfo, or a filesystem that could not be
+asked whether it was forced read-only, no root); 130 interrupted; 141 the reader of stdout went away
+(| head).
 
 Known limitations (see docs/limitations.md):
   - On a terminal, the status and cancel commands and the scrub start run through `sudo -n`, so a sudo that signs
@@ -72,6 +73,9 @@ Upgrading to 0.55 from 0.54:
   - A filesystem that is unmounted while -w or -s runs is "no longer mounted", exit 2, and its queued scrub is not started.
     Where its mount point lies on another btrfs (a btrfs root), 0.54 showed that one in its place, healthy, exit 0, and -s
     scrubbed that one twice.
+  - -s no longer takes an older scrub's record, or none, for its own scrub's result: where btrfs can't write its record
+    (/var/lib/btrfs full or read-only), the end says "btrfs kept no record of this scrub", exit 2. 0.54 ended with "All
+    scrubs finished.", exit 0. Each run asks for the records once more, before the first start.
   - A pattern that matches no btrfs mount (a filesystem that is not mounted, a typo) is named at the end, "Not checked:
     no btrfs mount matches backup.", and the exit code is 2 where nothing worse was found. 0.54 said nothing and exited 0
     where another pattern matched. A shell's `/mnt/*` names each folder there, so statbtrfs `/mnt/*` exits 2 where one of

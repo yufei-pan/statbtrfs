@@ -1160,6 +1160,11 @@ def recheck_skipped(skipped_filesystems, before):
         now is not None and before is not None and (now.rows, now.notes) == (before.rows, before.notes))
     return now, not unchanged
 
+def read_scrubs(filesystems):
+    """parse_scrub_status() of each filesystem's scrub record, as btrfs tells it of its first mount."""
+    return [parse_scrub_status(output) for output in execute_commands(
+        [["btrfs", "scrub", "status", fs['mounts'][0]] for fs in filesystems])]
+
 def filter_recently_scrubbed(filesystems, exclude_recent_days):
     """Split filesystems into (kept, skipped): skipped finished a scrub within exclude_recent_days."""
     if exclude_recent_days <= 0:
@@ -1170,9 +1175,7 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
     kept = []
     skipped = []
 
-    outputs = execute_commands([["btrfs", "scrub", "status", fs['mounts'][0]] for fs in filesystems])
-    for fs, scrub_output in zip(filesystems, outputs):
-        scrub_data = parse_scrub_status(scrub_output)
+    for fs, scrub_data in zip(filesystems, read_scrubs(filesystems)):
         scrub_status = scrub_data.get("scrub_status", "").strip().lower()
         scrub_time_epoch = parse_scrub_time_to_epoch(scrub_data["scrub_time"])
 
@@ -1537,6 +1540,9 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
     since = {}        # for held_scrubs()
     last_start = None
     status = None
+    # The record each filesystem has before: it stays the last one where btrfs can't write another (/var/lib/btrfs full or
+    # read-only: btrfs warns, scrubs, and exits 0).
+    before = {fs['mounts'][0]: scrub["scrub_time"] for fs, scrub in zip(filesystems, read_scrubs(filesystems))}
 
     def start_next():
         nonlocal last_start
@@ -1596,15 +1602,18 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
         status = merge_status(kept, skipped)
         screen.show(status_table(status.rows), status.notes)
     mounts = [fs['mounts'][0] for fs in filesystems]
-    incomplete = [m for m in mounts if m not in failed and status.scrubs.get(m, SCRUB_UNKNOWN)["scrub_status"]
-                  in SCRUB_INCOMPLETE + ("unknown",)]
+    unrecorded = [m for m in started if m in status.scrubs and (
+        status.scrubs[m]["scrub_status"] == "Never" or status.scrubs[m]["scrub_time"] == before[m] != "N/A")]
+    incomplete = [m for m in mounts if m not in failed and m not in unrecorded
+                  and status.scrubs.get(m, SCRUB_UNKNOWN)["scrub_status"] in SCRUB_INCOMPLETE + ("unknown",)]
     # Filesystems -d skipped that have a problem or could not be checked (their rows and notes are in skipped): they
     # set the exit code too.
     attention = [] if skipped is None else [fs['mounts'][0] for fs in skipped_filesystems
                                             if fs['mounts'][0] in skipped.problems + skipped.failures]
-    code = exit_code(status.problems, status.failures or bool(failed))
+    code = exit_code(status.problems, status.failures or failed or unrecorded)
     if code or failed or incomplete or attention:  # never a green line over a failing exit code
         counts = [f"{len(failed)} could not be started"] if failed else []
+        counts += [f"{len(unrecorded)} left no record"] if unrecorded else []
         counts += [f"{len(incomplete)} did not complete or could not be read"] if incomplete else []
         counts += [f"{len(attention)} skipped by -d {'needs' if len(attention) == 1 else 'need'} attention"] if attention else []
         counts = counts or (["problems found: see the table and notes above"] if code == EXIT_PROBLEMS
@@ -1616,6 +1625,9 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
         mount = fs['mounts'][0]
         if mount in failed:
             print(one_line(f"  {mount}: {RED}failed to start: {failed[mount]}{RESET}"))
+        elif mount in unrecorded:
+            print(one_line(f"  {mount}: {YELLOW}btrfs kept no record of this scrub, so whether it finished and what it found is "
+                           f"not known (is /var/lib/btrfs full or read-only?){RESET}"))
         else:
             prefix = "was already running; " if mount in adopted else ""
             print(one_line(f"  {mount}: {prefix}{describe_scrub(status.scrubs.get(mount))}"))
@@ -1694,8 +1706,8 @@ def build_parser():
         description="Check Btrfs filesystem status.",
         epilog="Exit status: 0 healthy; 1 problems found (device errors, scrub errors, missing devices, or a "
                "filesystem forced read-only after an error); "
-               "2 the check failed (no matching mounts, an unreadable filesystem, a scrub status or device stats that "
-               "could not be read, a scrub that did not complete, an unreadable /proc/self/mountinfo, or a filesystem that could "
+               "2 the check failed (no btrfs mount, or a pattern that matches none, an unreadable filesystem, a scrub status or device stats that "
+               "could not be read, a scrub that did not complete or left no record, an unreadable /proc/self/mountinfo, or a filesystem that could "
                "not be asked whether it was forced read-only, no root); 130 interrupted; "
                "141 the reader of stdout went away (| head).")
     mode = parser.add_mutually_exclusive_group()
