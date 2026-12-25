@@ -64,6 +64,8 @@ Upgrading to 0.55 from 0.54:
   - Behind the per-command sudo fallback, where none of those has a btrfs, "Could not fetch complete info for
     <mount>: sudo: a password is required" also says "(no btrfs on PATH or in /usr/sbin: install btrfs-progs)". The
     exit code stays 2.
+  - With no terminal (cron, ssh without -t, mssh), a user with a password rule for everything and a NOPASSWD rule for
+    btrfs gets the report: 0.54 tried to run itself through sudo, which wanted a password, and exited 1.
   - A table that goes to a pipe or a file is no longer cut to the width of the terminal the command was typed in:
     `statbtrfs | grep` searches all of it, and `statbtrfs | less` shows long lines.
 

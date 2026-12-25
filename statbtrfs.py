@@ -374,10 +374,14 @@ def acquire_root(argv):
     # -l: may the user run this exact command? sudo asks on the terminal, not on stdin. It may ask where stdin is the
     # terminal (a background job then stops at the prompt until `fg`, as in 0.45) or statbtrfs is in the terminal's
     # foreground (`statbtrfs </dev/null`, a pipe, nohup in the foreground); elsewhere (cron, ssh without -t,
-    # `statbtrfs </dev/null &` in an interactive shell) never wait for a password.
-    check = [sudo, '-l', '--'] if _stdin_is_terminal() or _in_foreground() else [sudo, '-n', '-l', '--']
-    if subprocess.call(check + command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
-        os.execv(sudo, [sudo, '--'] + command)
+    # `statbtrfs </dev/null &` in an interactive shell) never wait for a password: there `sudo -n` runs this script for its
+    # version, as -l passes where a password is still needed (by default one NOPASSWD rule, for btrfs say, is enough).
+    if _stdin_is_terminal() or _in_foreground():
+        check, run_as = [sudo, '-l', '--'] + command, [sudo, '--']
+    else:
+        check, run_as = [sudo, '-n', '--'] + command[:2] + ['-V'], [sudo, '-n', '--']
+    if subprocess.call(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+        os.execv(sudo, run_as + command)
     USE_SUDO = True
     if not _has_terminal():
         # No terminal (cron, ssh without -t, mssh): plain sudo can't ask, and where it wants a password PAM counts each
