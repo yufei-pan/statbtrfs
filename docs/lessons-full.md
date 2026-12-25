@@ -107,3 +107,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: "N missing" stands after the device paths, and the table takes what does not fit from the Path cell first, at its end. A degraded raid1 read `/d..` at 132 columns and less, exactly as a healthy one, with green counters and a finished, OK scrub: only the exit code told.
 - Original design was wrong because: it put the one sign of a lost disk at the end of the widest cell of a table that is cut to the screen.
 - Lesson: what an operator must see does not depend on a cell's width: say it in a line of its own as well.
+
+## 2026-12-25 statbtrfs 0.55: a choice made by what a run has at this moment is set at the start for every answer
+- Changed: behind the per-command sudo fallback, a run that began at a terminal runs its commands as `sudo -n` also once the terminal is gone, where 0.54 ran plain `sudo` from then on. Nothing changes while the terminal is there, or in a run that began with none.
+- Why we had to change: `nohup statbtrfs -s` and a logout, with a password sudo: every command of every poll was a plain sudo that could not ask, each a failed login PAM counts, and pam_faillock locks the account at three.
+- Original design was wrong because: the flag that says whether plain sudo may run with no terminal was decided only by a start with none, and its default, meant for library callers, was "may": a run that lost its terminal later took it.
+- Lesson: where a command's form depends on what the process has at that moment (a terminal, a lock, a mount) and the process outlives its start, set every branch at the start, also the one the start is not in. Cost here: a sudo that signs in with no question is refused after a logout, as it was at the terminal.

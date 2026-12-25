@@ -309,6 +309,23 @@ def test_with_no_terminal_and_no_btrfs_mount_there_is_no_probe(monkeypatch, non_
     assert statbtrfs.USE_SUDO is True
 
 
+def test_a_run_that_began_at_a_terminal_keeps_sudo_n_once_the_terminal_is_gone(monkeypatch, non_root):
+    # `nohup statbtrfs -s` and a logout, behind the per-command sudo: up to 0.54 every command from then on was plain sudo,
+    # which a password sudo refuses, and each refusal is a failed login (pam_faillock locks the account at three).
+    checks = _sudo_list_returns(monkeypatch, 1)
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
+    monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
+    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a"])
+    monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: True)
+    statbtrfs.acquire_root(["-s"])
+    assert len(checks) == 1  # the re-exec check: no try of a sudo at a terminal
+    command = ["btrfs", "scrub", "status", "/mnt/a"]
+    assert statbtrfs._as_root(command) == ["sudo", "-n"] + command
+    monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
+    assert statbtrfs._as_root(command) == ["sudo", "-n"] + command
+    assert len(checks) == 1
+
+
 def test_scrub_cancel_goes_through_per_command_sudo(monkeypatch, terminal):
     monkeypatch.setattr(statbtrfs, "USE_SUDO", True)
     seen = []

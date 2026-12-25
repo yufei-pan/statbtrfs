@@ -352,7 +352,8 @@ class Screen:
 # Prefix each btrfs command with sudo. Set by acquire_root() for the per-command fallback.
 USE_SUDO = os.geteuid() != 0
 # Whether that sudo runs plain (not `sudo -n`) where statbtrfs has no terminal: acquire_root's plain
-# `sudo btrfs filesystem show <first btrfs mount>` decides. Library callers that never call it keep plain sudo there.
+# `sudo btrfs filesystem show <first btrfs mount>` decides, and a run that began at a terminal does not. Library callers
+# that never call it keep plain sudo there.
 _PLAIN_SUDO_WITHOUT_TERMINAL = True
 MAX_PARALLEL_COMMANDS = 32
 
@@ -434,6 +435,10 @@ def acquire_root(argv):
         if mounts:
             _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, 'btrfs', 'filesystem', 'show', mounts[0]],
                                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    else:
+        # A terminal now, where the commands run as `sudo -n`, and so they do once it is gone (`nohup`, a logout): a plain
+        # sudo that cannot ask is a failed login each time.
+        _PLAIN_SUDO_WITHOUT_TERMINAL = False
 
 def _stdin_is_terminal():
     """Whether stdin is a terminal. It is not when fd 0 is closed (`statbtrfs 0<&-`: sys.stdin is None)."""

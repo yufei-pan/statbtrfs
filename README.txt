@@ -81,6 +81,9 @@ Upgrading to 0.55 from 0.54:
     PATH", exit 2 (EL7, SUSE, Fedora).
   - With no terminal, a user with a password rule for everything beside NOPASSWD for all of btrfs (the path that
     `command -v btrfs` gives as root, no arguments) gets the report. 0.54 exited 1, with one failed login a run.
+  - A run that began at a terminal and outlives it (`nohup`, a logout), behind the per-command sudo, goes on with
+    `sudo -n`. 0.54 ran plain `sudo` from then on: with a password sudo one failed login a command, which locks the account.
+    A sudo that signs in with no question (an ssh agent, Kerberos) or through an askpass helper is now refused there too.
   - Behind the per-command sudo fallback on an EL7 terminal, a btrfs that aborted is read again (0.54: exit 2, or one
     filesystem on two rows).
   - Behind that fallback on any host, a failed read says "no btrfs on PATH or in /usr/sbin" where that is so.
