@@ -64,8 +64,8 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
      (as root too, for the aborts): two rows for one filesystem with subvolume mounts, and under `-s` "Scrub already
      running on <mount>; counting it as running" for the second row (`-s -m 1` can start a second scrub of it once the
      first ends). Measured on EL7 under back-to-back device adds with one of four mounts closed to the user and no
-     terminal: 10 of 5,242 runs (0.51: 2 of 4,560); with every mount open none of 45,911. At a terminal it was 66 of
-     2,119 up to 0.54, which did not read an abort again there.
+     terminal: 10 of 5,242 runs (0.51: 2 of 4,560); with every mount open none of 45,911. At a terminal none of
+     1,702 (0.54, which did not read an abort again there, beside it: 68 of 1,722, and 52 runs with exit 2).
 - Why: sudo's refusal and btrfs's own failure both exit 1, and asking again can count another failed login with
   pam_faillock; telling them apart would mean matching texts that statbtrfs does not control.
 - Revisit when: someone hits it. For (2), also when a mount statbtrfs cannot open is grouped without `filesystem show`
