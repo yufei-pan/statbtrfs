@@ -64,6 +64,8 @@ Upgrading to 0.55 from 0.54:
   - Behind the per-command sudo fallback, where none of those has a btrfs, "Could not fetch complete info for
     <mount>: sudo: a password is required" also says "(no btrfs on PATH or in /usr/sbin: install btrfs-progs)". The
     exit code stays 2.
+  - A table that goes to a pipe or a file is no longer cut to the width of the terminal the command was typed in:
+    `statbtrfs | grep` searches all of it, and `statbtrfs | less` shows long lines.
 
 Upgrading to 0.54 from 0.53:
   - The embedded multiCMD is now 1.83. It runs whenever the installed multiCMD is older than 1.83, missing, or

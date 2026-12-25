@@ -47,7 +47,7 @@ def test_main_status_prints_table_once(monkeypatch, capsys):
         {"/mnt/a": (SHOW_SINGLE, STATS_ZERO, SCRUB_FINISHED_OK)},
     )
     install_command_map(monkeypatch, cm, statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     sleeps = []
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: sleeps.append(s))
@@ -66,7 +66,7 @@ def test_main_pattern_filters_mounts(monkeypatch, capsys):
         },
     )
     install_command_map(monkeypatch, cm, statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: f"ROWS={len(rows)}")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: f"ROWS={len(rows)}")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "data"])
     statbtrfs.main()
     assert "ROWS=1" in capsys.readouterr().out
@@ -81,7 +81,7 @@ def test_main_table_shows_errors_from_every_device(monkeypatch, capsys):
     install_command_map(monkeypatch, cm, statbtrfs)
     captured = {}
 
-    def fake_table(rows, header=None):
+    def fake_table(rows, header=None, **k):
         captured["rows"], captured["header"] = rows, header
         return "TABLE"
 
@@ -106,7 +106,7 @@ def test_main_table_flags_degraded_filesystem(monkeypatch, capsys):
     install_command_map(monkeypatch, cm, statbtrfs)
     captured = {}
 
-    def fake_table(rows, header=None):
+    def fake_table(rows, header=None, **k):
         captured["rows"], captured["header"] = rows, header
         return "TABLE"
 
@@ -130,7 +130,7 @@ def test_main_lists_each_filesystem_once(monkeypatch):
     install_command_map(monkeypatch, _subvol_status_map(monkeypatch), statbtrfs)
     captured = {}
 
-    def fake_table(rows, header=None):
+    def fake_table(rows, header=None, **k):
         captured["rows"], captured["header"] = rows, header
         return "TABLE"
 
@@ -151,7 +151,7 @@ def test_main_scrub_starts_once_per_filesystem(monkeypatch):
     clock = {"now": 1_000_000.0}
     monkeypatch.setattr(statbtrfs.time, "time", lambda: clock["now"])
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "-s", "--scrub_command_lockout", "0", "-i", "1"])
     statbtrfs.main()
     assert starts == ["/", "/mnt/pool"]
@@ -159,7 +159,7 @@ def test_main_scrub_starts_once_per_filesystem(monkeypatch):
 
 def test_main_polls_every_filesystem_in_one_batch(monkeypatch):
     cm = install_command_map(monkeypatch, _subvol_status_map(monkeypatch), statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     statbtrfs.main()
     assert [c[0] for c in cm.calls] == ["cmds", "cmds"]  # discovery, then one status poll
@@ -172,7 +172,7 @@ def test_main_polls_every_filesystem_in_one_batch(monkeypatch):
 
 def test_main_exclude_recent_checks_all_filesystems_in_one_batch(monkeypatch):
     cm = install_command_map(monkeypatch, _subvol_status_map(monkeypatch), statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "-d", "7"])
     statbtrfs.main()
     assert all(c[0] == "cmds" for c in cm.calls)

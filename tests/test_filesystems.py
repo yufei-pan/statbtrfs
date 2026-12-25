@@ -140,7 +140,7 @@ def _main(monkeypatch, capsys, argv, shows, scrubs):
     mapping.update({("btrfs", "device", "stats", m): [make_stats("/dev/sda")] for m in ("/mnt/a", "/mnt/b", "/mnt/c")})
     install_command_map(monkeypatch, Replies(mapping), statbtrfs)
     rows, started, clock = [], [], [1_000_000.0]
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs, "start_scrub", lambda mount: started.append(mount) or ("started", ""))
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(statbtrfs.time, "time", lambda: clock[0])

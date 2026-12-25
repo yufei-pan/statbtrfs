@@ -129,7 +129,7 @@ def _run_polls(monkeypatch, capsys, polls, color="never", scrub=SCRUB_NEVER):
     monkeypatch.setattr(statbtrfs, "execute_commands", execute_commands)
     monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: poll()[2])
     monkeypatch.setattr(statbtrfs.time, "sleep", waits.append)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", color])
     return statbtrfs.main(), rows, capsys.readouterr().out.splitlines(), waits, reads[0]
 

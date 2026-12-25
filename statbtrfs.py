@@ -1228,6 +1228,11 @@ def poll_once(filesystems):
 TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot", "gen_err",
                 "scrub_status", "scrub_time", "scrub_rate", "scrubbed_data", "error_summary"]
 
+def status_table(rows):
+    """The table of Status.rows, cut to the width of the terminal it goes to, and whole in a pipe or a file (multiCMD
+    would take stdin's width there: `statbtrfs | grep` in a narrow terminal then missed what was cut)."""
+    return multiCMD.pretty_format_table(rows, header=TABLE_HEADER, full=not sys.stdout.isatty())
+
 Status = namedtuple('Status', 'rows running problems failures notes scrubs')
 
 def _last_line(reply):
@@ -1526,7 +1531,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             ours = started + adopted
             running = {fs['mounts'][0] for fs in status.running} | held_scrubs(ours, status, since, ours)
             unconfirmed.clear()
-            screen.show(multiCMD.pretty_format_table(status.rows, header=TABLE_HEADER), status.notes)
+            screen.show(status_table(status.rows), status.notes)
             # A scrub just started may not show as running yet: wait out the lockout before trusting the count.
             locked = last_start is not None and time.time() - last_start <= args.scrub_command_lockout
             if queue and len(running) < max_running and not locked:
@@ -1541,7 +1546,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
     skipped, changed = recheck_skipped(skipped_filesystems, skipped)
     if changed:
         status = merge_status(kept, skipped)
-        screen.show(multiCMD.pretty_format_table(status.rows, header=TABLE_HEADER), status.notes)
+        screen.show(status_table(status.rows), status.notes)
     mounts = [fs['mounts'][0] for fs in filesystems]
     incomplete = [m for m in mounts if m not in failed and status.scrubs.get(m, SCRUB_UNKNOWN)["scrub_status"]
                   in SCRUB_INCOMPLETE + ("unknown",)]
@@ -1584,13 +1589,13 @@ def watch_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
         while True:
             seen_running.update(fs['mounts'][0] for fs in status.running)
             held = held_scrubs(mounts, status, since, seen_running)
-            screen.show(multiCMD.pretty_format_table(status.rows, header=TABLE_HEADER), status.notes)
+            screen.show(status_table(status.rows), status.notes)
             if not status.running and not held:
                 # The filesystems -d skipped are checked again: the run may have lasted hours.
                 skipped, changed = recheck_skipped(skipped_filesystems, skipped)
                 if changed:
                     status = merge_status(kept, skipped)
-                    screen.show(multiCMD.pretty_format_table(status.rows, header=TABLE_HEADER), status.notes)
+                    screen.show(status_table(status.rows), status.notes)
                 return exit_code(status.problems, status.failures)
             time.sleep(args.interval)
             kept = build_status(poll_filesystems(filesystems))
@@ -1720,7 +1725,7 @@ def run():
     skipped_status = check_skipped(skipped)
     if not filesystems:
         if skipped_status is not None:
-            screen.show(multiCMD.pretty_format_table(skipped_status.rows, header=TABLE_HEADER), skipped_status.notes)
+            screen.show(status_table(skipped_status.rows), skipped_status.notes)
             return exit_code(skipped_status.problems, skipped_status.failures)
         screen.flush()
         print(f"{GREEN}Every matching filesystem was scrubbed within the last "
@@ -1733,7 +1738,7 @@ def run():
         return watch_filesystems(filesystems, args, screen, skipped_status, skipped)
 
     status = merge_status(reread_unclear(filesystems, build_status(poll_filesystems(filesystems))), skipped_status)
-    screen.show(multiCMD.pretty_format_table(status.rows, header=TABLE_HEADER), status.notes)
+    screen.show(status_table(status.rows), status.notes)
     return exit_code(status.problems, status.failures)
 
 if __name__ == "__main__":

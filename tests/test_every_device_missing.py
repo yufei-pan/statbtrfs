@@ -42,7 +42,7 @@ def _run(monkeypatch, capsys, show, stats, argv=()):
     """main() on /mnt/a with these replies at every read: (exit code, table rows, output lines, reads)."""
     command_map = install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never", *argv])
     code = statbtrfs.main()

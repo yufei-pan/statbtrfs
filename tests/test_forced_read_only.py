@@ -36,7 +36,7 @@ def _btrfs_says_forced(monkeypatch):
 
 
 def _run(monkeypatch, argv):
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"] + argv)
     return statbtrfs.main()
 
@@ -123,7 +123,7 @@ def test_plain_status_reports_a_forced_read_only_filesystem(monkeypatch, capsys)
     _status(monkeypatch, "/mnt/a", "/mnt/b")
     install_mountinfo(monkeypatch, statbtrfs, [FORCED, mountinfo_line("/mnt/b", n=41)])
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS
     out = capsys.readouterr().out
@@ -150,7 +150,7 @@ def test_one_forced_mount_marks_the_whole_filesystem(monkeypatch):
     })
     install_mountinfo(monkeypatch, statbtrfs, [mountinfo_line("/mnt/a2", "rw,relatime", "ro,space_cache")])
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS
     assert rows[0][0].endswith(": /mnt/a, /mnt/a2")
@@ -300,7 +300,7 @@ def test_d_lists_a_skipped_problem_beside_the_kept_and_not_a_healthy_skipped(mon
         "/mnt/c": (make_show(uuid_for(3)), STATS_ZERO, SCRUB_FINISHED_OK),      # skipped, healthy
     })
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "-d", "7"])
     assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS
     assert sorted(row[0] for row in rows) == ["/mnt/a", "/mnt/b"]

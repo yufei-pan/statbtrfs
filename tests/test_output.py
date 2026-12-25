@@ -35,7 +35,7 @@ STATS_NONZERO_SDA = ["[/dev/sda1].write_io_errs    0", "[/dev/sda1].read_io_errs
 
 def _run(monkeypatch, argv, table=True):
     if table:
-        monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+        monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"] + argv)
     return statbtrfs.main()
 
@@ -130,7 +130,7 @@ def test_exit_failure_when_the_device_stats_cannot_be_read(monkeypatch, capsys, 
     # that could not be read.
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (make_show(uuid_for(1)), stats, SCRUB_FINISHED_OK)})
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_FAILURE
     assert f"Could not read the device stats of /mnt/a{said}." in capsys.readouterr().out.splitlines()
@@ -174,7 +174,7 @@ def test_a_missing_device_whose_query_failed_with_enodev_is_counted_missing_not_
     stats = STATS_DEGRADED_OLD_REAL[:5] + ["ERROR: device stats ioctl failed on /tmp/sample/nodes/a2: No such device"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (SHOW_DEGRADED_OLD_REAL, stats, SCRUB_FINISHED_OK)})
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
     assert capsys.readouterr().out.splitlines() == [
@@ -189,7 +189,7 @@ def test_a_device_whose_query_failed_with_enodev_is_not_missing_or_unread_where_
     stats = STATS_ZERO[:5] + ["ERROR: device stats ioctl failed on /dev/sdb1: No such device"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)
     assert statbtrfs.main() == statbtrfs.EXIT_OK
@@ -205,7 +205,7 @@ def test_device_stats_of_some_devices_only_are_noted(monkeypatch, capsys, stats_
     stats = stats_b + ["ERROR: device stats ioctl failed on /dev/sdb1: Operation not permitted"]
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == code
     assert ("Could not read the device stats of /mnt/a: ERROR: device stats ioctl failed on "
@@ -224,7 +224,7 @@ def test_device_stats_of_every_device_need_no_note(monkeypatch, capsys, show, st
     # counts are in the row, exit 1).
     install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS
     assert "device stats" not in capsys.readouterr().out
@@ -407,3 +407,47 @@ def test_screen_flush_prints_held_messages_once(capsys):
     screen.flush()
     screen.flush()
     assert capsys.readouterr().out == "skipping /mnt/a\n"
+
+
+_A_WIDE_TABLE = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import statbtrfs
+fields = ["mount", "path" * 20 + "END"] + ["0"] * (len(statbtrfs.TABLE_HEADER) - 2)
+statbtrfs.find_btrfs_mounts = lambda: ["/mnt/a"]
+statbtrfs.btrfs_not_found = lambda: False
+statbtrfs._is_root = lambda: True
+statbtrfs.discover_filesystems = lambda mounts: [{"uuid": None, "mounts": mounts}]
+statbtrfs.poll_filesystems = lambda filesystems: []
+statbtrfs.build_status = lambda polled: statbtrfs.Status([fields], [], [], [], [], {})
+sys.argv = ["statbtrfs", "--color", "never"]
+sys.exit(statbtrfs.main())
+"""
+
+
+@pytest.mark.parametrize("to, whole", [("pipe", True), ("terminal", False)])
+def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, whole):
+    # `statbtrfs | grep` in a 100-column terminal: stdin is the terminal, and up to 0.54 its width cut the table in the pipe.
+    import fcntl
+    import os
+    import pty
+    import struct
+    import subprocess
+    import sys
+    import termios
+    try:
+        master, slave = pty.openpty()
+    except OSError as e:
+        pytest.skip(f"no pseudo-terminal here: {e}")
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+        env = {name: value for name, value in os.environ.items() if name != "COLUMNS"}
+        done = subprocess.run([sys.executable, "-c", _A_WIDE_TABLE, os.path.dirname(os.path.abspath(statbtrfs.__file__))],
+                              stdin=slave, env=env, stdout=subprocess.PIPE if to == "pipe" else slave,
+                              stderr=subprocess.PIPE, timeout=60)
+        out = done.stdout if to == "pipe" else os.read(master, 65536)
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert done.returncode == 0 and b"mount" in out, done.stderr
+    assert (b"path" * 20 + b"END" in out) is whole
