@@ -52,10 +52,11 @@ def _fake_run_command(seen, returncode=0, stdout=(), stderr=()):
 
 
 def _sudo_list_returns(monkeypatch, code, tty=True, foreground=False):
-    """sudo -l answers `code`; stdin is a terminal or not, and statbtrfs holds its controlling terminal's foreground or
-    not (both forced: never what the machine that runs the tests has)."""
+    """sudo -l answers `code`, and lists no rule; stdin is a terminal or not, and statbtrfs holds its controlling terminal's
+    foreground or not (both forced: never what the machine that runs the tests has)."""
     checks = []
     monkeypatch.setattr(statbtrfs.subprocess, "call", lambda cmd, **kw: checks.append(cmd) or code)
+    monkeypatch.setattr(statbtrfs.subprocess, "run", lambda cmd, **kw: checks.append(cmd) or types.SimpleNamespace(stdout=b""))
     monkeypatch.setattr(statbtrfs.sys.stdin, "isatty", lambda: tty, raising=False)
     monkeypatch.setattr(statbtrfs, "_in_foreground", lambda: foreground)
     return checks
@@ -119,49 +120,62 @@ def test_acquire_root_asks_for_a_password_only_where_someone_can_answer(monkeypa
     checks = _sudo_list_returns(monkeypatch, 0, tty=tty, foreground=foreground)
     with pytest.raises(Execv):
         statbtrfs.acquire_root([])
-    assert checks[0][:3] == (["/usr/bin/sudo", "-l", "--"] if asks else ["/usr/bin/sudo", "-n", "-l"])
+    assert [check[:4] for check in checks] == ([["/usr/bin/sudo", "-l", "--", sys.executable]] if asks else
+                                              [["/usr/bin/sudo", "-n", "-l", "--"], ["/usr/bin/sudo", "-n", "-l"]])
 
 
-# The kinds of sudo rule where nobody can type a password: what sudo lists as allowed, and what it runs with no password: "script"
-# (statbtrfs as it runs itself), "version" (it with -V) and "btrfs". One NOPASSWD rule, for anything, is enough for its listing to
-# need no password. Measured on sudo 1.8.23 and 1.9.16.
+# The kinds of sudo rule where nobody can type a password: what `sudo -n -l` lists (as sudo 1.8.23, 1.9.5, 1.9.9, 1.9.16 and 1.9.17
+# print it into a pipe), whether statbtrfs is among it, and which of the two sudo runs with no password: "script" (statbtrfs as it
+# runs itself) or "btrfs". One NOPASSWD rule, for anything, is enough for the listing to need no password.
+PASSWORD_FOR_ALL = "    (ALL) ALL\n"
+SCRIPT = f"{sys.executable} {os.path.abspath(statbtrfs.__file__)}"
 SUDO_RULES = {
-    # rule: (listed, runs, statbtrfs runs itself again, how btrfs runs else, refused `sudo -n`, refused plain sudo)
-    "NOPASSWD for all": ("script btrfs", "script version btrfs", True, None, 0, 0),
-    "NOPASSWD for the script": ("script", "script version", True, None, 0, 0),
-    "NOPASSWD for the script with these arguments": ("script", "script", True, None, 0, 0),
-    "NOPASSWD for btrfs": ("btrfs", "btrfs", False, ["sudo"], 0, 0),
-    "password for all": ("", "", False, ["sudo", "-n"], 0, 1),
-    "password for all, NOPASSWD for btrfs": ("script btrfs", "btrfs", False, ["sudo", "-n"], 1, 0),
-    "password for all, NOPASSWD for something else": ("script btrfs", "", True, None, 2, 0),  # the re-exec is refused, as in 0.54
-    "password for all, NOPASSWD for the script": ("script btrfs", "script version", True, None, 0, 0),
-    "password for all, NOPASSWD for the script with these arguments": ("script btrfs", "script", True, None, 2, 0),
+    # rule: (the list, statbtrfs is in it, runs, statbtrfs runs itself again, how btrfs runs else, refused `sudo -n`, refused plain sudo)
+    "NOPASSWD for all": ("    (ALL) NOPASSWD: ALL\n", True, "script btrfs", True, None, 0, 0),
+    "NOPASSWD for the script": (f"    (ALL) NOPASSWD: {SCRIPT} *\n", True, "script", True, None, 0, 0),
+    "NOPASSWD for btrfs": ("    (ALL) NOPASSWD: /usr/sbin/btrfs\n", False, "btrfs", False, ["sudo"], 0, 0),
+    "password for all": (PASSWORD_FOR_ALL, False, "", False, ["sudo", "-n"], 0, 1),
+    "password for all, NOPASSWD for btrfs": (
+        PASSWORD_FOR_ALL + "    (ALL) NOPASSWD: /usr/sbin/btrfs\n", True, "btrfs", False, ["sudo", "-n"], 0, 0),
+    "password for all, NOPASSWD for something else": (  # the re-exec is what sudo refuses, as in 0.54
+        PASSWORD_FOR_ALL + "    (ALL) NOPASSWD: /usr/bin/id\n", True, "", True, None, 0, 1),
+    "password for all, NOPASSWD for the script": (
+        PASSWORD_FOR_ALL + f"    (ALL) NOPASSWD: {SCRIPT} *\n", True, "script", True, None, 0, 0),
+    "password for all, NOPASSWD for the script with these arguments": (
+        PASSWORD_FOR_ALL + f"    (ALL) NOPASSWD: {SCRIPT} -s pool\n", True, "script", True, None, 0, 0),
+    "password for all, NOPASSWD for the script and for btrfs": (
+        PASSWORD_FOR_ALL + f"    (ALL) NOPASSWD: {SCRIPT} *, /usr/sbin/btrfs\n", True, "script btrfs", True, None, 0, 0),
+    "password for all, NOPASSWD for a btrfs that sudo does not find": (  # the one rule with a refusal more than in 0.54: both fail
+        PASSWORD_FOR_ALL + "    (ALL) NOPASSWD: /opt/other/btrfs\n", True, "", True, None, 1, 1),
+    "a list that can't be read": ("", True, "script", True, None, 0, 0),
 }
 
 
 @pytest.mark.parametrize("rule", sorted(SUDO_RULES))
 def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root, rule):
     # Each refused `sudo -n` is a line in sudo's log, a mail to root on Debian, and on sudo 1.9.9 a counted failed login; each
-    # refused plain sudo is a counted failed login everywhere (pam_faillock). A rule that worked up to 0.54 gets none, but for
-    # the last: it names the arguments of the script, so nothing silent tells it from a rule for btrfs.
-    listed, runs, reruns, btrfs, refused_n, refused_plain = SUDO_RULES[rule]
-    script = [sys.executable, os.path.abspath(statbtrfs.__file__)]
+    # refused plain sudo is a counted failed login everywhere (pam_faillock). No rule that works gets one that it did not get in 0.54.
+    listing, listed, runs, reruns, btrfs, refused_n, refused_plain = SUDO_RULES[rule]
+    script = [sys.executable, os.path.abspath(statbtrfs.__file__), "-s", "pool"]
     refused = []
 
     def call(command, **kw):
-        options, asked = [], command[1:]
-        while asked[0].startswith("-"):
-            options.append(asked.pop(0))
-        what = "btrfs" if asked == ["btrfs", "filesystem", "show", "/mnt/a"] else "version" if asked == script + ["-V"] else "script"
-        assert what != "script" or asked == script + ["-s", "pool"]
-        if "-l" in options:
-            return 0 if what in listed.split() else 1
-        if what in runs.split():
+        if command[1:4] == ["-n", "-l", "--"]:
+            assert command[4:] == script
+            return 0 if listed else 1
+        assert [word for word in command[1:] if word not in ("-n", "--")] == ["btrfs", "filesystem", "show", "/mnt/a"]
+        if "btrfs" in runs.split():
             return 0
-        refused.append("-n" in options)
+        refused.append("-n" in command)
         return 1
 
+    def run(command, **kw):
+        assert command == ["/usr/bin/sudo", "-n", "-l"]
+        return types.SimpleNamespace(stdout=("User u1 may run the following commands on h\udcf6st:\n" + listing).encode(
+            errors="surrogateescape"))
+
     monkeypatch.setattr(statbtrfs.subprocess, "call", call)
+    monkeypatch.setattr(statbtrfs.subprocess, "run", run)
     monkeypatch.setattr(statbtrfs.sys.stdin, "isatty", lambda: False, raising=False)
     monkeypatch.setattr(statbtrfs, "_in_foreground", lambda: False)
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
@@ -171,12 +185,49 @@ def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root,
     if reruns:
         with pytest.raises(Execv):
             statbtrfs.acquire_root(["-s", "pool"])
-        assert non_root == [("/usr/bin/sudo", ["/usr/bin/sudo", "--"] + script + ["-s", "pool"])]
+        assert non_root == [("/usr/bin/sudo", ["/usr/bin/sudo", "--"] + script)]
+        if "script" not in runs.split():
+            refused.append(False)
     else:
         statbtrfs.acquire_root(["-s", "pool"])
         assert non_root == []
         assert statbtrfs._as_root(["btrfs", "device", "stats", "/mnt/a"]) == btrfs + ["btrfs", "device", "stats", "/mnt/a"]
     assert (refused.count(True), refused.count(False)) == (refused_n, refused_plain)
+
+
+@pytest.mark.parametrize("entries, alone", [
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs"], True),
+    (["(ALL : ALL) ALL", "(root) NOPASSWD: /sbin/btrfs *"], True),
+    (["(ALL) ALL", "(ALL) NOPASSWD: SETENV: /usr/bin/id -u *, /usr/sbin/btrfs, NOEXEC: /usr/bin/env"], True),
+    (["(ALL) NOPASSWD: /usr/sbin/btrfs, PASSWD: /usr/bin/id"], True),
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs", "(daemon) ALL"], True),  # another user's
+    # the last one that fits decides
+    (["(ALL) NOPASSWD: /usr/sbin/btrfs", "(ALL) ALL"], False),
+    (["(ALL) NOPASSWD: ALL", "(ALL) PASSWD: /usr/bin/python3", "(ALL) NOPASSWD: /usr/sbin/btrfs"], True),
+    (["(ALL) NOPASSWD: /usr/bin/id, PASSWD: /usr/sbin/btrfs"], False),
+    # not for all that btrfs is asked: the rest would be refused, one by one
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs filesystem show *, /usr/sbin/btrfs scrub status *"], False),
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs, PASSWD: /usr/sbin/btrfs scrub start *"], False),
+    # it, or what it can stand for, fits this script too, which then runs itself again, as in 0.54
+    (["(ALL) NOPASSWD: ALL"], False),
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs, /usr/bin/python3 /opt/statbtrfs.py *"], False),
+    (["(ALL) ALL", r"(ALL) NOPASSWD: /usr/bin/python3 /opt/statbtrfs.py --color\=never, /usr/sbin/btrfs"], False),
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/"], False),
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/*bin/*"], False),
+    (["(ALL) ALL", "(ALL) NOPASSWD: ^/usr/sbin/btrfs$"], False),
+    # none
+    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/bin/id"], False),
+    (["(ALL) ALL", "(ALL) NOPASSWD: /opt/not-btrfs, /opt/btrfs/run"], False),
+    (["(ALL) ALL", "(daemon) NOPASSWD: /usr/sbin/btrfs"], False),
+    (["(ALL) ALL", "(ALL, !root) NOPASSWD: /usr/sbin/btrfs"], False),
+    (["(ALL) ALL"], False),
+    ([], False),
+])
+def test_what_sudo_lists_says_whether_only_btrfs_needs_no_password(monkeypatch, entries, alone):
+    monkeypatch.setattr(sys, "executable", "/usr/bin/python3")
+    listing = ("Matching Defaults entries for u1 on host:\n    env_reset, logfile=/var/log/sudo.log\n\n"
+               "User u1 may run the following commands on host:\n" + "".join(f"    {entry}\n" for entry in entries))
+    assert statbtrfs._only_btrfs_needs_no_password(listing) is alone
 
 
 @pytest.mark.parametrize("foreground,asks", [(True, True), (False, False)], ids=["foreground", "background"])
@@ -186,7 +237,8 @@ def test_acquire_root_with_no_stdin_is_not_a_terminal_input(monkeypatch, non_roo
     monkeypatch.setattr(statbtrfs.sys, "stdin", None)
     with pytest.raises(Execv):
         statbtrfs.acquire_root([])
-    assert checks[0][:3] == (["/usr/bin/sudo", "-l", "--"] if asks else ["/usr/bin/sudo", "-n", "-l"])
+    assert [check[:4] for check in checks] == ([["/usr/bin/sudo", "-l", "--", sys.executable]] if asks else
+                                              [["/usr/bin/sudo", "-n", "-l", "--"], ["/usr/bin/sudo", "-n", "-l"]])
 
 
 def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, terminal):

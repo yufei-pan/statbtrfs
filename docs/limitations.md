@@ -54,12 +54,10 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   1.8.23, 1.9.5, 1.9.9 and 1.9.16; since 0.47 1, 1, 3 and 1). On sudo 1.9.9, which runs PAM for `sudo -n`, each
   command is still counted. Where the status commands need no password and only `btrfs scrub start` and `scrub
   cancel` ask one, each scrub start with no terminal counts one on sudo 1.9.9 and 1.9.16 (none on 1.8.23 and
-  1.9.5), as in 0.46; since 0.55, where a password rule also allows statbtrfs itself, such a start runs as `sudo -n`, which
-  only 1.9.9 counts. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
+  1.9.5), as in 0.46. pam_faillock's defaults lock an account after three counted failures within 15 minutes: a
   cron run every 5 minutes can lock it, and on sudo 1.9.9, or with `-s` on three filesystems, a single run can. A
-  NOPASSWD rule, a no-question sign-in and an askpass helper leave none; but beside a password rule for everything, sudo 1.9.9
-  counts one a run with a NOPASSWD rule for btrfs, and two with one that names statbtrfs.py with its arguments (none where it
-  ends in `statbtrfs.py *`).
+  NOPASSWD rule (beside a password rule for everything: one for all of btrfs, or for statbtrfs.py as it is run), a
+  no-question sign-in and an askpass helper leave none.
 - Workaround: NOPASSWD for btrfs, or run statbtrfs as root.
 - Why: telling "would ask" from "would not" with no terminal takes one sudo that may ask (and fails, counted);
   asking `sudo -l` first and then always running `sudo -n` measured worse.

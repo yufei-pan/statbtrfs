@@ -359,6 +359,23 @@ MAX_PARALLEL_COMMANDS = 32
 def _is_root():
     return os.geteuid() == 0
 
+def _only_btrfs_needs_no_password(listing):
+    """Whether, in what `sudo -l` lists, root's btrfs is free of a password with any arguments and this script is not. As in
+    sudoers, the last entry that fits decides. ALL, a folder, a wildcard, and whatever else is not the plain path of a
+    program, fits both."""
+    btrfs = script = False
+    for entries in re.findall(r'^ +\((?:ALL|root)\b[^)!]*\) (.+)$', listing, re.MULTILINE):
+        free = False  # NOPASSWD: holds for the entries after it too, up to a PASSWD:
+        for tags, path, args in (re.match(r'((?:[A-Z_]+: )*)(\S*) ?(.*)', entry).groups() for entry in entries.split(', ')):
+            if 'PASSWD: ' in tags:
+                free = 'NOPASSWD: ' in tags
+            name = os.path.basename(path) if re.match(r'(/[\w.+-]+)+$', path) else None
+            if name in (None, 'btrfs'):
+                btrfs = free and args in ('', '*')
+            if name in (None, os.path.basename(sys.executable)):
+                script = free
+    return btrfs and not script
+
 def acquire_root(argv):
     """Make the btrfs commands run as root.
 
@@ -392,12 +409,12 @@ def acquire_root(argv):
     btrfs_alone = False
     if rerun and not may_ask:
         # The listing also passes where this script still needs a password (by default one NOPASSWD rule is enough for it).
-        # Where that rule is btrfs's, the per-command way works and the re-exec does not. The listing of btrfs comes first:
-        # it is silent, where sudo logs (and Debian's mails) each command it refuses. -V alone does not tell: a rule that
-        # names this script's arguments refuses it too.
-        show = ['btrfs', 'filesystem', 'show'] + find_btrfs_mounts()[:1]
-        btrfs_alone = (passes(['-n', '-l'], show) and not passes(['-n'], command[:2] + ['-V'])
-                       and passes(['-n'], show))
+        # Where that rule is btrfs's, the per-command way works and the re-exec does not. sudo's list of all the user's rules
+        # tells, and refuses nothing: a command that sudo refuses is a line in its log, a mail on Debian, and with 1.9.9 a
+        # failed login. The list only chooses what is tried first: where btrfs does not run after all, the re-exec follows.
+        listing = subprocess.run([sudo, '-n', '-l'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        btrfs_alone = (_only_btrfs_needs_no_password(listing.decode(errors='replace'))
+                       and passes(['-n'], ['btrfs', 'filesystem', 'show'] + find_btrfs_mounts()[:1]))
     if rerun and not btrfs_alone:
         os.execv(sudo, [sudo, '--'] + command)
     USE_SUDO = True

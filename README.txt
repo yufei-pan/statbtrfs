@@ -45,8 +45,8 @@ Known limitations (see docs/limitations.md):
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
   - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
-    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs avoids it (on
-    sudo 1.9.9, beside a password rule for everything, still one a run), and so does running statbtrfs as root.
+    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for all of btrfs
+    (`/usr/sbin/btrfs`, no arguments), or running statbtrfs as root, avoids it.
   - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
     first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
     one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
@@ -76,10 +76,8 @@ Upgrading to 0.55 from 0.54:
   Works now:
   - btrfs is found in /usr/sbin, /sbin and /usr/local/sbin too, after PATH. Under cron's PATH 0.54 said "btrfs not found on
     PATH", exit 2 (EL7, SUSE, Fedora).
-  - With no terminal, a user with a password rule for everything beside NOPASSWD for btrfs gets the report (0.54: exit 1).
-    To tell that rule, statbtrfs asks sudo questions that it can refuse: where the NOPASSWD rule names statbtrfs.py with its
-    arguments instead, the run works as before, but leaves two refused commands in sudo's log (two mails with
-    `mail_badpass`, and two failed logins on sudo 1.9.9). End that rule in `statbtrfs.py *` and there are none.
+  - With no terminal, a user with a password rule for everything beside NOPASSWD for all of btrfs (`/usr/sbin/btrfs`, no
+    arguments) gets the report. 0.54 exited 1, with one failed login a run.
   - Behind the per-command sudo fallback on an EL7 terminal, a btrfs that aborted is read again (0.54: exit 2, or one
     filesystem on two rows).
   - Behind that fallback on any host, a failed read says "no btrfs on PATH or in /usr/sbin" where that is so.
