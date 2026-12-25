@@ -108,11 +108,11 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: it put the one sign of a lost disk at the end of the widest cell of a table that is cut to the screen.
 - Lesson: what an operator must see does not depend on a cell's width: say it in a line of its own as well.
 
-## 2026-12-25 statbtrfs 0.55: a choice made by what a run has at this moment is set at the start for every answer
-- Changed: behind the per-command sudo fallback, a run that began at a terminal runs its commands as `sudo -n` also once the terminal is gone, where 0.54 ran plain `sudo` from then on. Nothing changes while the terminal is there, or in a run that began with none.
+## 2026-12-25 statbtrfs 0.55: a choice made by what a run has at this moment is made again once that is gone
+- Changed: behind the per-command sudo fallback, a run that began at a terminal and has lost it tries one plain sudo at its next command, as a run that begins with none does at its start: where it passes, the commands run as plain sudo, else as `sudo -n`. 0.54 ran plain `sudo` from then on, unasked. Nothing changes while the terminal is there, or in a run that began with none.
 - Why we had to change: `nohup statbtrfs -s` and a logout, with a password sudo: every command of every poll was a plain sudo that could not ask, each a failed login PAM counts, and pam_faillock locks the account at three.
-- Original design was wrong because: the flag that says whether plain sudo may run with no terminal was decided only by a start with none, and its default, meant for library callers, was "may": a run that lost its terminal later took it.
-- Lesson: where a command's form depends on what the process has at that moment (a terminal, a lock, a mount) and the process outlives its start, set every branch at the start, also the one the start is not in. Cost here: a sudo that signs in with no question is refused after a logout, as it was at the terminal.
+- Original design was wrong because: the flag that says whether plain sudo may run with no terminal was decided only by a start with none, and its default, meant for library callers, was "may": a run that lost its terminal later took it. The first cure, never released, set it to "may not" at a terminal, and a sudo that signs in with no question, which 0.54 went on with after a logout, was refused.
+- Lesson: where a command's form depends on what the process has at that moment (a terminal, a lock, a mount) and the process outlives its start, "not decided yet" is a value of its own, and the question is asked when that moment comes: neither another caller's default nor the safer guess answers it.
 
 ## 2026-12-25 statbtrfs 0.55: a line a tool prints in every state speaks only for the states it was printed about
 - Changed: with current btrfs-progs a filesystem never scrubbed reads N/A under scrub_rate, scrubbed_data and error_summary (0.54: "0.00B/s", its used bytes, a green "OK"), and an aborted or interrupted scrub reads N/A under scrubbed_data (0.54: the used bytes). A -s summary of a filesystem never scrubbed says "Never", not "Never, OK".
@@ -121,10 +121,10 @@ entries go last, in the same commit as the change:
 - Lesson: take a figure from a tool's reply only in the state it is true of, and show none otherwise; the test on the real reply of a filesystem never scrubbed asserted its status alone, and the cells were asserted on a made-up reply.
 
 ## 2026-12-25 statbtrfs 0.55: an action that an interrupt cannot take back is recorded before it is asked for
-- Changed: a Ctrl-C while -s is starting a scrub lists that scrub under "Still running (started by this run)" and offers to cancel it. A start that fails, or finds a scrub running already, is taken out again.
+- Changed: a Ctrl-C while -s is starting a scrub lists that scrub under "Still running (started by this run)" and offers to cancel it, but one that the last reading before the start had running is listed under "started elsewhere" and not cancelled. A start that fails, or finds a scrub running already, is taken out again.
 - Why we had to change: the interrupt stops statbtrfs, not `btrfs scrub start`, which has a session or group of its own: the scrub ran on, and "Interrupted." named it nowhere, neither as running nor as never started.
 - Original design was wrong because: it recorded the start from the answer, and an interrupt can come between the action and its answer.
-- Lesson: where the action goes on without its caller, write it down first and correct the record from the answer. The other side of it: an interrupt that came before the action happened lists one that is not there, and the cancel says "not running"; and one that came during the start of a scrub already running elsewhere offers to cancel that one.
+- Lesson: where the action goes on without its caller, write it down first and correct the record from the answer. The other side of it: an interrupt that came before the action happened lists one that is not there, and the cancel says "not running"; and what is written down before the answer must not claim another's action: the first cure, never released, listed a scrub that cron had running as this run's, and a "y" cancelled it. What was known before (it ran already) decides where it is listed.
 
 ## 2026-12-25 statbtrfs 0.55: a read that decides an action is read again like the reads that report
 - Changed: the read of the scrub records that -d decides on, and the one -s takes before its first start, is repeated (3 times, 0.5 s apart) for each record that reads `unknown` or `interrupted`.

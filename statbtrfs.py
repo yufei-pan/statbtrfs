@@ -352,8 +352,8 @@ class Screen:
 # Prefix each btrfs command with sudo. Set by acquire_root() for the per-command fallback.
 USE_SUDO = os.geteuid() != 0
 # Whether that sudo runs plain (not `sudo -n`) where statbtrfs has no terminal: acquire_root's plain
-# `sudo btrfs filesystem show <first btrfs mount>` decides, and a run that began at a terminal does not. Library callers
-# that never call it keep plain sudo there.
+# `sudo btrfs filesystem show <first btrfs mount>` decides. None: not asked yet, as the run began at a terminal (_as_root asks
+# once that is gone). Library callers that never call it keep plain sudo there.
 _PLAIN_SUDO_WITHOUT_TERMINAL = True
 MAX_PARALLEL_COMMANDS = 32
 
@@ -431,14 +431,16 @@ def acquire_root(argv):
         # `btrfs --version`). Where it runs (NOPASSWD, a sign-in with no question, an askpass helper), every command
         # runs as plain sudo, as before; where it can't (one counted failure), as `sudo -n`. With no btrfs mount no
         # command runs: no probe.
-        mounts = find_btrfs_mounts()
-        if mounts:
-            _PLAIN_SUDO_WITHOUT_TERMINAL = subprocess.call([sudo, 'btrfs', 'filesystem', 'show', mounts[0]],
-                                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+        _PLAIN_SUDO_WITHOUT_TERMINAL = _plain_sudo_passes(sudo)
     else:
-        # A terminal now, where the commands run as `sudo -n`, and so they do once it is gone (`nohup`, a logout): a plain
-        # sudo that cannot ask is a failed login each time.
-        _PLAIN_SUDO_WITHOUT_TERMINAL = False
+        # A terminal now, where the commands run as `sudo -n`. Once it is gone (`nohup`, a logout) _as_root asks the same.
+        _PLAIN_SUDO_WITHOUT_TERMINAL = None
+
+def _plain_sudo_passes(sudo):
+    """Whether one plain `sudo btrfs filesystem show <first btrfs mount>` runs, asked where there is no terminal."""
+    mounts = find_btrfs_mounts()
+    return bool(mounts) and subprocess.call([sudo, 'btrfs', 'filesystem', 'show', mounts[0]],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
 
 def _stdin_is_terminal():
     """Whether stdin is a terminal. It is not when fd 0 is closed (`statbtrfs 0<&-`: sys.stdin is None)."""
@@ -477,11 +479,16 @@ def _as_root(command):
     With no terminal plain sudo can't stop at a terminal prompt: it asks an askpass helper if one is set (and waits for
     it), else it fails by itself; `-n` would refuse, before it tries, a sudo that authenticates without a question (a
     PAM ssh agent or Kerberos) or asks the helper. But PAM counts each refusal of plain sudo as a failed login, so
-    there it runs plain only where acquire_root's plain `sudo btrfs filesystem show <first btrfs mount>` succeeded
+    there it runs plain only where one plain `sudo btrfs filesystem show <first btrfs mount>` succeeded, asked by
+    acquire_root, or here at the first command of a run that began at a terminal and has lost it
     (_PLAIN_SUDO_WITHOUT_TERMINAL)."""
+    global _PLAIN_SUDO_WITHOUT_TERMINAL
     if not USE_SUDO:
         return command
-    return ['sudo'] + ([] if _PLAIN_SUDO_WITHOUT_TERMINAL and not _has_terminal() else ['-n']) + command
+    terminal = _has_terminal()
+    if _PLAIN_SUDO_WITHOUT_TERMINAL is None and not terminal:
+        _PLAIN_SUDO_WITHOUT_TERMINAL = _plain_sudo_passes('sudo')
+    return ['sudo'] + ([] if _PLAIN_SUDO_WITHOUT_TERMINAL and not terminal else ['-n']) + command
 
 # Each reply is the command's stdout, then its stderr: btrfs reports some failures only there (`scrub
 # status` that failed to read the status file part way still exits 0). The parsers skip lines they don't know.
@@ -1595,7 +1602,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
     status = None
     # The record each filesystem has before: it stays the last one where btrfs can't write another (/var/lib/btrfs full or
     # read-only: btrfs warns, scrubs, and exits 0).
-    before = {fs['mounts'][0]: scrub["scrub_time"] for fs, scrub in zip(filesystems, read_scrubs(filesystems))}
+    before = {fs['mounts'][0]: scrub for fs, scrub in zip(filesystems, read_scrubs(filesystems))}
 
     def start_next():
         nonlocal last_start
@@ -1612,18 +1619,21 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             else:
                 via[mount] = scrub_mount(mounted)
                 # Listed before the start: the command has a session or group of its own, so a Ctrl-C while it runs leaves
-                # the scrub going.
-                started.append(mount)
+                # the scrub going. One that the last reading had running is somebody else's, not this run's to cancel.
+                last = (status.scrubs if status else before).get(mount, SCRUB_UNKNOWN)
+                listed = adopted if last["scrub_status"] == "running" else started
+                listed.append(mount)
                 unconfirmed.add(mount)
                 state, message = start_scrub(via[mount])
-                if state != 'started':
-                    started.remove(mount)
-                    unconfirmed.discard(mount)
+                listed.remove(mount)
+                unconfirmed.discard(mount)
             if state == 'failed':
                 failed[mount] = message
                 screen.event(f"{RED}Could not start scrub on {mount}: {message}{RESET}")
                 continue
             if state == 'started':
+                started.append(mount)
+                unconfirmed.add(mount)
                 kind = "read-only scrub (repairs nothing)" if is_read_only(via[mount]) else "scrub"
                 through = f" (through {via[mount]})" if via[mount] != mount else ""
                 screen.event(f"{YELLOW}Started {kind} on {mount}{through}{RESET}")
@@ -1661,7 +1671,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
         screen.show(status_table(status.rows), status.notes)
     mounts = [fs['mounts'][0] for fs in filesystems]
     unrecorded = [m for m in started if m in status.scrubs and (
-        status.scrubs[m]["scrub_status"] == "Never" or status.scrubs[m]["scrub_time"] == before[m] != "N/A")]
+        status.scrubs[m]["scrub_status"] == "Never" or status.scrubs[m]["scrub_time"] == before[m]["scrub_time"] != "N/A")]
     incomplete = [m for m in mounts if m not in failed and m not in unrecorded
                   and status.scrubs.get(m, SCRUB_UNKNOWN)["scrub_status"] in SCRUB_INCOMPLETE + ("unknown",)]
     # Filesystems -d skipped that have a problem or could not be checked (their rows and notes are in skipped): they

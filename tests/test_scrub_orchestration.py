@@ -826,6 +826,32 @@ def test_ctrl_c_while_a_start_runs_lists_that_scrub_and_offers_to_cancel_it(monk
     assert fake.cancelled == ["/mnt/a", "/mnt/b"]
 
 
+@pytest.mark.parametrize("when", ["before-the-run", "while-it-waited"])
+def test_ctrl_c_while_a_start_finds_a_scrub_of_somebody_elses_does_not_offer_to_cancel_that_one(monkeypatch, capsys, when):
+    # cron scrubs /mnt/d, and the last reading before the start says so (the start would have too: "already running").
+    prompts = _interactive(monkeypatch, "y")
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c", "/mnt/d"], polls={"/mnt/a": 50, "/mnt/b": 2, "/mnt/c": 2, "/mnt/d": 50},
+                     running=["/mnt/d"] if when == "before-the-run" else []).install(monkeypatch, statbtrfs)
+
+    def start(mount):
+        result = fake.start_scrub(mount)
+        if mount == "/mnt/c" and when == "while-it-waited":
+            fake._run("/mnt/d")
+        if mount == "/mnt/d":
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(statbtrfs, "start_scrub", start)
+    limit = "4" if when == "before-the-run" else "3"  # 3: /mnt/d waits, and starts once /mnt/b and /mnt/c have ended
+    assert _run(monkeypatch, ["-s", "-m", limit, "--scrub_command_lockout", "0", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
+    out = capsys.readouterr().out.split("Interrupted.")[1]
+    ours = ["/mnt/a", "/mnt/b", "/mnt/c"] if when == "before-the-run" else ["/mnt/a"]
+    assert "Still running (started by this run): {}\n".format(", ".join(ours)) in out, out
+    assert "Still running (started elsewhere): /mnt/d\n" in out, out
+    assert len(prompts) == 1
+    assert fake.cancelled == ours
+
+
 def test_ctrl_c_lists_no_scrub_as_started_by_this_run_that_did_not_start(monkeypatch, capsys):
     # Interrupted at the first sleep, before any poll: what is listed is what this run recorded at its starts.
     fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c"], polls=50, running=["/mnt/c"], interrupt_on_sleep=1,

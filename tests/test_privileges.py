@@ -309,21 +309,25 @@ def test_with_no_terminal_and_no_btrfs_mount_there_is_no_probe(monkeypatch, non_
     assert statbtrfs.USE_SUDO is True
 
 
-def test_a_run_that_began_at_a_terminal_keeps_sudo_n_once_the_terminal_is_gone(monkeypatch, non_root):
-    # `nohup statbtrfs -s` and a logout, behind the per-command sudo: up to 0.54 every command from then on was plain sudo,
-    # which a password sudo refuses, and each refusal is a failed login (pam_faillock locks the account at three).
+@pytest.mark.parametrize("runs, prefix", [(0, ["sudo"]), (1, ["sudo", "-n"])], ids=["signs-in", "cannot"])
+def test_a_run_that_lost_its_terminal_asks_one_plain_sudo_how_its_commands_run(monkeypatch, non_root, runs, prefix):
+    # `nohup statbtrfs -s` and a logout, behind the per-command sudo: up to 0.54 every command from then on was plain sudo.
+    # With a password sudo each is a failed login (pam_faillock locks the account at three); a sudo that signs in with no
+    # question goes on working. One plain sudo tells the two apart, as in a run that begins with no terminal.
     checks = _sudo_list_returns(monkeypatch, 1)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
-    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a"])
+    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: True)
     statbtrfs.acquire_root(["-s"])
-    assert len(checks) == 1  # the re-exec check: no try of a sudo at a terminal
-    command = ["btrfs", "scrub", "status", "/mnt/a"]
+    command = ["btrfs", "scrub", "status", "/mnt/b"]
     assert statbtrfs._as_root(command) == ["sudo", "-n"] + command
+    assert len(checks) == 1  # the re-exec check: no plain sudo while there is a terminal
+    del checks[:]
+    monkeypatch.setattr(statbtrfs.subprocess, "call", lambda cmd, **kw: checks.append(cmd) or runs)
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
-    assert statbtrfs._as_root(command) == ["sudo", "-n"] + command
-    assert len(checks) == 1
+    assert [statbtrfs._as_root(command) for _ in range(3)] == [prefix + command] * 3
+    assert checks == [["sudo", "btrfs", "filesystem", "show", "/mnt/a"]]  # once
 
 
 def test_scrub_cancel_goes_through_per_command_sudo(monkeypatch, terminal):
