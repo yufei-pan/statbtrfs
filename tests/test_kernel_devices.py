@@ -177,13 +177,13 @@ def test_a_device_that_failed_while_mounted_is_counted_by_show_as_before(monkeyp
 
 
 @pytest.mark.parametrize("kernel", [(1, ["loop0"], True), (1, ["loop0"], False)], ids=["6.1-flag", "count"])
-def test_a_device_that_show_and_the_kernel_agree_is_missing_gets_no_note(monkeypatch, capsys, kernel):
-    # The cold case: show marks devid 2 MISSING, and the kernel says one is missing too. Its note is for a device only
-    # the kernel knows is not open.
+def test_a_device_that_show_and_the_kernel_agree_is_missing_gets_no_note_of_the_kernels(monkeypatch, capsys, kernel):
+    # The cold case: show marks devid 2 MISSING, and the kernel says one is missing too. The kernel's note is for a
+    # device only it knows is not open.
     code, rows, out, waits, reads = _run_polls(monkeypatch, capsys, [(DEB_WIPED_SHOW, DEB_WIPED_STATS, kernel)])
     assert code == statbtrfs.EXIT_PROBLEMS
     assert rows[0][1] == "/dev/loop0, 1 missing"
-    assert out == ["TABLE"]
+    assert out == ["TABLE", "/mnt/a: 1 of its devices missing."]
     assert waits == []  # the count says no more than show: nothing to wait for
 
 

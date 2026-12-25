@@ -115,7 +115,7 @@ def test_behind_the_sudo_fallback_a_kernel_that_would_say_a_device_is_gone_is_no
                ("btrfs", "device", "stats", "/mnt/a"): [make_stats("/dev/loop0")]}
     run = _run(monkeypatch, capsys, tmp_path, kernel, replies, sudo=True)
     assert (run.code, [row[1] for row in run.rows]) == (statbtrfs.EXIT_PROBLEMS, ["/dev/loop0, 1 missing"]), run.out
-    assert _notes(run) == []
+    assert _notes(run) == ["/mnt/a: 1 of its devices missing."]
     assert not [call for call in kernel.calls if call[1] in ("DEV_INFO", "GET_DEV_STATS", "SPACE_INFO")]
     # The premise, checked: asked (kernel_reading does not look at USE_SUDO; read_kernel_reading does), the kernel would
     # say a device is gone, so the calls check above is what shows that it was not asked.
@@ -217,7 +217,7 @@ def test_a_device_whose_path_does_not_open_is_missing(monkeypatch, capsys, tmp_p
     assert run.code == statbtrfs.EXIT_PROBLEMS, run.out
     assert [row[1] for row in run.rows] == ["/dev/loop0, 1 missing"]
     assert run.commands == [[SCRUB_STATUS]] * 2  # read again, as a moment of a device change reads the same
-    assert _notes(run) == []
+    assert _notes(run) == ["/mnt/a: 1 of its devices missing."]
 
 
 @pytest.mark.parametrize("error", [errno.ENOENT, errno.ENXIO, errno.EACCES, errno.EPERM, errno.ENODEV, errno.EIO])
@@ -269,7 +269,8 @@ def test_with_no_device_kept_counters_of_no_counter_was_read(monkeypatch, capsys
     run = _run(monkeypatch, capsys, tmp_path, FakeKernel({"/mnt/a": FSID}, devices))
     assert run.code == statbtrfs.EXIT_PROBLEMS  # devid 2 is missing: a problem, which exit_code puts before a failed read
     assert run.rows[0][1:8] == ["/dev/loop0, 1 missing", "1.00GiB", "N/A", "N/A", "N/A", "N/A", "N/A"]
-    assert _notes(run) == ['/mnt/a: error counters N/A for /dev/loop0, devid:2 (btrfs answered "No such device").',
+    assert _notes(run) == ['/mnt/a: 1 of its devices missing.',
+                           '/mnt/a: error counters N/A for /dev/loop0, devid:2 (btrfs answered "No such device").',
                            "Could not read the device stats of /mnt/a: {}.".format(os.strerror(errno.ENODEV))]
 
 

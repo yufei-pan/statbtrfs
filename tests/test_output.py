@@ -180,7 +180,8 @@ def test_a_missing_device_whose_query_failed_with_enodev_is_counted_missing_not_
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_PROBLEMS  # the missing device is a problem
     assert capsys.readouterr().out.splitlines() == [
-        "TABLE", "/mnt/a: error counters N/A for /tmp/sample/nodes/a2 (btrfs answered \"No such device\")."]
+        "TABLE", "/mnt/a: 1 of its devices missing.",
+        "/mnt/a: error counters N/A for /tmp/sample/nodes/a2 (btrfs answered \"No such device\")."]
     assert rows[0][1].endswith(", 1 missing")
 
 
@@ -507,3 +508,16 @@ def test_a_pattern_that_matches_no_mount_is_named_and_not_healthy(monkeypatch, c
     assert out.count("Not checked: no btrfs mount matches backup.") == notes
     assert not notes or out[-1] == "Not checked: no btrfs mount matches backup."
     assert not any("nothing to do" in line for line in out)
+
+
+@pytest.mark.parametrize("columns", ["80", "132"])
+def test_a_missing_device_is_said_in_a_note_that_no_width_cuts(monkeypatch, capsys, columns):
+    # "1 missing" stands at the end of the Path cell, which the table cuts first: up to 0.54 an ordinary terminal showed a
+    # degraded filesystem as a healthy one, with only the exit code to tell.
+    install_status(monkeypatch, statbtrfs, {"/mnt/pool/one": (
+        SHOW_DEGRADED, make_stats("/dev/nvme0n1", "/dev/nvme1n1"), SCRUB_ABORTED)})
+    monkeypatch.setenv("COLUMNS", columns)  # as `watch` gives it: the width of the screen
+    assert _run(monkeypatch, ["--color", "never"], table=False) == statbtrfs.EXIT_PROBLEMS
+    out = capsys.readouterr().out.splitlines()
+    assert "/mnt/pool/one: 1 of its devices missing." in out, out
+    assert not any("1 missing" in line for line in out), out  # the cell, which is cut at these widths

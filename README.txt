@@ -87,6 +87,8 @@ Upgrading to 0.55 from 0.54:
   - -s starts its scrubs where no temporary file can be made (0.54: a traceback). What btrfs says is lost there: a failed
     start says "exit code 1", also where a scrub is running already.
   Output:
+  - A filesystem with a missing device has a note under the table, "/mnt/pool: 1 of its devices missing.": the cell's
+    "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 nothing else said it.
   - A table in a pipe or a file is whole, not cut to the width of the terminal the command was typed in, unless `COLUMNS` is
     in the environment, as under `watch`. sudo drops it: without root, run `watch` itself through sudo (`sudo watch statbtrfs`).
   - Characters of a mount point that can't be printed show as \n, \x1b or \udcff: in 0.54 a line break split the table,

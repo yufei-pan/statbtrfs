@@ -1368,6 +1368,9 @@ def build_status(polled):
             missing, opened = kernel[0], kernel[1]
             notes.append(f"{RED}{mounts}: btrfs does not have {missing} of its devices open (open: "
                          f"{', '.join(opened)}).{RESET}")
+        elif missing:
+            # "N missing" stands at the end of the Path cell, which the table cuts before any other
+            notes.append(f"{RED}{mounts}: {missing} of its devices missing.{RESET}")
         # A device btrfs keeps no counters of, or does not know (ENODEV), is N/A, not a failed read. A missing device is
         # counted by `missing`, not by its stats.
         if reading.no_counters:
