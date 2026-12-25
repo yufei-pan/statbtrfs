@@ -96,6 +96,9 @@ Upgrading to 0.55 from 0.54:
     running before is listed as started elsewhere, and not cancelled.
   - -d, and -s's first look at each record, read a scrub record again where another reader held it or the scrub was just
     ending: 0.54 read once, so -d scrubbed a filesystem again that was scrubbed within the days given.
+  - The embedded multiCMD is now 1.85. It runs whenever the installed multiCMD is older than 1.85, missing, or fails to
+    import. Reports and exit codes do not change. A Ctrl-C while -s cancels its scrubs now ends the run within about 6 s also
+    where the start of `btrfs` hangs (a dead mount): 0.54 could wait there until the mount answered.
   Output:
   - A filesystem with a missing device has a note under the table, "/mnt/pool: 1 of its devices missing.": the cell's
     "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 only the exit code told.
