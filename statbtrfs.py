@@ -279,7 +279,7 @@ _DQ5EC!#DHDFgXGdk4g3ei5Yk;+MP2r$Lpa#>GXh>+jke%68<WFq-bK\%Z*DgUVS1d7M:9eR4O5#4ue(
 NXT&!]Z]mq\T!A+?GXBX'(fXM\_\g!)[d8FY\2(Q_dcVEpMFaP&19N)(:6.2;a\:o.DL'''
 	exec(zlib.decompress(base64.a85decode(_SRC_B85)).decode("utf-8"), multiCMD.__dict__)
 
-version='0.54'
+version='0.55'
 __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
