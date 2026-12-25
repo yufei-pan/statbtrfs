@@ -1205,20 +1205,21 @@ def recheck_skipped(skipped_filesystems, before):
     return now, not unchanged
 
 def read_scrubs(filesystems):
-    """parse_scrub_status() of each filesystem's scrub record, as btrfs tells it of its first mount. Those that do not tell
-    (UNCLEAR_READINGS) are read again, as reread_unclear() does: -d and -s's first look decide on this one read."""
+    """parse_scrub_status() of each filesystem's scrub record, as btrfs tells it of its first mount. A record that btrfs says
+    it could not read, or `interrupted`, is read again, as reread_unclear() does: -d and -s's first look decide on this one
+    read. Any other reply that tells nothing can be sudo's refusal, which is not asked for again (as in _unclear)."""
     def read(some):
-        return [parse_scrub_status(output) for output in execute_commands(
-            [["btrfs", "scrub", "status", fs['mounts'][0]] for fs in some])]
-    scrubs = read(filesystems)
+        return execute_commands([["btrfs", "scrub", "status", fs['mounts'][0]] for fs in some])
+    replies = read(filesystems)
     for _ in range(REREAD_COUNT):
-        again = [i for i, scrub in enumerate(scrubs) if scrub["scrub_status"] in UNCLEAR_READINGS]
+        again = [i for i, reply in enumerate(replies) if any(map(_SCRUB_READ_FAILED_RX.match, reply))
+                 or parse_scrub_status(reply)["scrub_status"] == "interrupted"]
         if not again:
             break
         time.sleep(REREAD_SECONDS)
-        for i, scrub in zip(again, read([filesystems[i] for i in again])):
-            scrubs[i] = scrub
-    return scrubs
+        for i, reply in zip(again, read([filesystems[i] for i in again])):
+            replies[i] = reply
+    return [parse_scrub_status(reply) for reply in replies]
 
 def filter_recently_scrubbed(filesystems, exclude_recent_days):
     """Split filesystems into (kept, skipped): skipped finished a scrub within exclude_recent_days."""

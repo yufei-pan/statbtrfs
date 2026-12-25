@@ -85,6 +85,17 @@ def test_filter_recent_keeps_a_filesystem_whose_record_is_never_read(monkeypatch
     assert len(asked) == 1 + statbtrfs.REREAD_COUNT
 
 
+def test_filter_recent_asks_a_sudo_that_refused_no_second_time(monkeypatch):
+    # Each refusal is a line in sudo's log, on Debian a mail, and with sudo 1.9.9 a failed login (as in _unclear).
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda seconds: None)
+    asked = []
+    monkeypatch.setattr(statbtrfs, "execute_commands",
+                        lambda commands: asked.append(1) or [reply(["sudo: a password is required"]) for _ in commands])
+    fs = _fs("/mnt/a")
+    assert statbtrfs.filter_recently_scrubbed([fs], 7) == ([fs], [])
+    assert len(asked) == 1
+
+
 def test_filter_recent_skips_a_scrub_finished_after_a_resume(monkeypatch):
     scrub_epoch = statbtrfs.parse_scrub_time_to_epoch("Thu May  2 09:56:55 2024")
     monkeypatch.setattr(statbtrfs.time, "time", lambda: scrub_epoch + 2 * 24 * 3600)

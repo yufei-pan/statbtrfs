@@ -96,7 +96,7 @@ Upgrading to 0.55 from 0.54:
     ending: 0.54 read once, so -d scrubbed a filesystem again that was scrubbed within the days given.
   Output:
   - A filesystem with a missing device has a note under the table, "/mnt/pool: 1 of its devices missing.": the cell's
-    "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 nothing else said it.
+    "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 only the exit code told.
   - With current btrfs-progs, a filesystem never scrubbed reads N/A under scrub_rate, scrubbed_data and error_summary, and an
     aborted or interrupted scrub N/A under scrubbed_data: 0.54 showed 0.00B/s, a green OK and the filesystem's used bytes.
     EL7's btrfs-progs 4.9.1 read as before.
