@@ -139,6 +139,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: 2026-12-02, the user chose "Known limitation (Recommended)".
 
+### A full path that is not mounted is a pattern, and can take a neighbour
+- Kind: known limitation
+- What the operator sees: `statbtrfs /mnt/pool1` while pool1 is not mounted checks /mnt/pool10 in its place, exit 0, and -s
+  scrubs that one. As in 0.54.
+- Workaround: write the slash at its end, as completion does: `/mnt/pool1/` is then "Not checked", exit 2.
+- Why: a path that is no mount point can't be told from the beginning of several (`/mnt/pool` for pool1 to pool9) without a
+  second source; asking the disk turned forms that 0.54 took red.
+- Revisit when: someone hits it. The btrfs lines of /etc/fstab would name the mounts that should be there, without asking
+  the disk about the path.
+- Approved: chief's decision C1360, 2026-12-25, not the user's words. To undo, the user says: "a path that is not mounted
+  must never take a neighbour".
+
 ### A filesystem that btrfs forced read-only and somebody then remounted read-only reads healthy
 - Kind: deferred
 - What the operator sees: btrfs forced a filesystem read-only after an error, and somebody then ran `mount -o remount,ro`

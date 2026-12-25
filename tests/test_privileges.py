@@ -170,7 +170,7 @@ def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root,
         return 1
 
     def run(command, **kw):
-        assert command == ["/usr/bin/sudo", "-n", "-l"]
+        assert command == ["/usr/bin/sudo", "-n", "-l"] and kw["stdout"] == statbtrfs.subprocess.PIPE
         return types.SimpleNamespace(stdout=("User u1 may run the following commands on h\udcf6st:\n" + listing).encode(
             errors="surrogateescape"))
 
@@ -198,6 +198,7 @@ def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root,
 @pytest.mark.parametrize("entries, alone", [
     (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs"], True),
     (["(ALL : ALL) ALL", "(root) NOPASSWD: /sbin/btrfs *"], True),
+    (["(ALL : ALL) ALL", "(ALL : ALL) NOPASSWD: /usr/sbin/btrfs"], True),
     (["(ALL) ALL", "(ALL) NOPASSWD: SETENV: /usr/bin/id -u *, /usr/sbin/btrfs, NOEXEC: /usr/bin/env"], True),
     (["(ALL) NOPASSWD: /usr/sbin/btrfs, PASSWD: /usr/bin/id"], True),
     (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs", "(daemon) ALL"], True),  # another user's
@@ -205,6 +206,7 @@ def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root,
     (["(ALL) NOPASSWD: /usr/sbin/btrfs", "(ALL) ALL"], False),
     (["(ALL) NOPASSWD: ALL", "(ALL) PASSWD: /usr/bin/python3", "(ALL) NOPASSWD: /usr/sbin/btrfs"], True),
     (["(ALL) NOPASSWD: /usr/bin/id, PASSWD: /usr/sbin/btrfs"], False),
+    (["(ALL) NOPASSWD: /usr/bin/id", "(ALL) /usr/sbin/btrfs"], False),  # its own rule, or not: sudo does not tell
     # not for all that btrfs is asked: the rest would be refused, one by one
     (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs filesystem show *, /usr/sbin/btrfs scrub status *"], False),
     (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs, PASSWD: /usr/sbin/btrfs scrub start *"], False),
@@ -212,9 +214,9 @@ def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root,
     (["(ALL) NOPASSWD: ALL"], False),
     (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/btrfs, /usr/bin/python3 /opt/statbtrfs.py *"], False),
     (["(ALL) ALL", r"(ALL) NOPASSWD: /usr/bin/python3 /opt/statbtrfs.py --color\=never, /usr/sbin/btrfs"], False),
-    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/sbin/"], False),
-    (["(ALL) ALL", "(ALL) NOPASSWD: /usr/*bin/*"], False),
-    (["(ALL) ALL", "(ALL) NOPASSWD: ^/usr/sbin/btrfs$"], False),
+    (["(ALL) NOPASSWD: /usr/sbin/btrfs", "(ALL) NOPASSWD: /usr/sbin/"], False),
+    (["(ALL) NOPASSWD: /usr/sbin/btrfs", "(ALL) NOPASSWD: /usr/*bin/*"], False),
+    (["(ALL) NOPASSWD: /usr/sbin/btrfs", "(ALL) NOPASSWD: ^/usr/sbin/btrfs$"], False),
     # none
     (["(ALL) ALL", "(ALL) NOPASSWD: /usr/bin/id"], False),
     (["(ALL) ALL", "(ALL) NOPASSWD: /opt/not-btrfs, /opt/btrfs/run"], False),

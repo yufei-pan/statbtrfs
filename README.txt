@@ -46,7 +46,7 @@ Known limitations (see docs/limitations.md):
     set, as it then counts each refused password sudo as a failed login).
   - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for all of btrfs
-    (`/usr/sbin/btrfs`, no arguments), or running statbtrfs as root, avoids it.
+    (the path that `command -v btrfs` gives as root, no arguments), or running statbtrfs as root, avoids it.
   - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
     first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
     one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
@@ -54,12 +54,15 @@ Known limitations (see docs/limitations.md):
   - Run as root, while a disk's SCSI host is in error recovery (a failing disk, a lost path), a read waits in
     statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
     returns (0.52 took as long to print its table, but a signal ended it within seconds).
+  - A full path that is not mounted is a pattern: `/mnt/pool1` then takes /mnt/pool10 in its place, exit 0, also with -s.
+    `/mnt/pool1/`, with the slash at its end, does not.
 
 Upgrading to 0.55 from 0.54:
   Look at your cron jobs and scripts first: these change what a run selects, or its exit code.
-  - A btrfs mount point selects its filesystem alone (`/mnt/pool1`, `/mnt/pool1/`, or `/` where the root is btrfs). 0.54 took
-    /mnt/pool10 for `/mnt/pool1` too, /mnt/data2 for `/mnt/data`, and every pool for `/`, also with -s; `/mnt/pool1/` found
-    nothing. For both of /mnt/data and /mnt/data2 write '/mnt/data*', and for every pool give no pattern.
+  - A btrfs mount point selects its filesystem alone (`/mnt/pool1`, `/mnt/pool1/`, or `/` where the root is btrfs), without
+    those mounted below it. 0.54 took /mnt/pool10 for `/mnt/pool1` too, /mnt/data2 and /mnt/data/backup for `/mnt/data`, and
+    every pool for `/`, also with -s; for `/mnt/data/` it took only those below. For all of them write '/mnt/data*', and for
+    every pool give no pattern.
   - Anything else is found anywhere in a mount point, as before: `/mnt/pool` in pool1 to pool9, and `/mnt/pool1` in
     /mnt/pool10 while pool1 is not mounted. Write `/mnt/pool1/` in a cron job, as completion does: it takes no such neighbour,
     and is "Not checked", exit 2, while pool1 is not mounted.
@@ -76,8 +79,8 @@ Upgrading to 0.55 from 0.54:
   Works now:
   - btrfs is found in /usr/sbin, /sbin and /usr/local/sbin too, after PATH. Under cron's PATH 0.54 said "btrfs not found on
     PATH", exit 2 (EL7, SUSE, Fedora).
-  - With no terminal, a user with a password rule for everything beside NOPASSWD for all of btrfs (`/usr/sbin/btrfs`, no
-    arguments) gets the report. 0.54 exited 1, with one failed login a run.
+  - With no terminal, a user with a password rule for everything beside NOPASSWD for all of btrfs (the path that
+    `command -v btrfs` gives as root, no arguments) gets the report. 0.54 exited 1, with one failed login a run.
   - Behind the per-command sudo fallback on an EL7 terminal, a btrfs that aborted is read again (0.54: exit 2, or one
     filesystem on two rows).
   - Behind that fallback on any host, a failed read says "no btrfs on PATH or in /usr/sbin" where that is so.
