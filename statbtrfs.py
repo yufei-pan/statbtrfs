@@ -412,9 +412,10 @@ def acquire_root(argv):
         # Where that rule is btrfs's, the per-command way works and the re-exec does not. sudo's list of all the user's rules
         # tells, and refuses nothing: a command that sudo refuses is a line in its log, a mail on Debian, and with 1.9.9 a
         # failed login. The list only chooses what is tried first: where btrfs does not run after all, the re-exec follows.
+        # --version asks nothing of a mount: `filesystem show` also fails where another filesystem lies over the first one.
         listing = subprocess.run([sudo, '-n', '-l'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
         btrfs_alone = (_only_btrfs_needs_no_password(listing.decode(errors='replace'))
-                       and passes(['-n'], ['btrfs', 'filesystem', 'show'] + find_btrfs_mounts()[:1]))
+                       and passes(['-n'], ['btrfs', '--version']))
     if rerun and not btrfs_alone:
         os.execv(sudo, [sudo, '--'] + command)
     USE_SUDO = True

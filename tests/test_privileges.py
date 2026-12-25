@@ -163,7 +163,7 @@ def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root,
         if command[1:4] == ["-n", "-l", "--"]:
             assert command[4:] == script
             return 0 if listed else 1
-        assert [word for word in command[1:] if word not in ("-n", "--")] == ["btrfs", "filesystem", "show", "/mnt/a"]
+        assert [word for word in command[1:] if word != "--"] in (["-n", "btrfs", "--version"], ["btrfs", "filesystem", "show", "/mnt/a"])
         if "btrfs" in runs.split():
             return 0
         refused.append("-n" in command)
