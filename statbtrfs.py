@@ -838,7 +838,7 @@ def select_filesystems(filesystems, patterns):
         mount = pattern.rstrip('/') or pattern
         if mount in mounts:
             return mount in fs['mounts']
-        return bool(fnmatch.filter(fs['mounts'], f'*{pattern}*'))
+        return bool(fnmatch.filter([m + '/' for m in fs['mounts']], f'*{pattern}*'))  # (`pool/`, as completion writes it)
     return [fs for fs in filesystems if any(selects(pattern, fs) for pattern in patterns)]
 
 _SHOW_UUID_RX = re.compile(r'\buuid:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$')
@@ -1740,6 +1740,19 @@ def run():
     if not filesystems:
         print(f"{RED}No Btrfs mounts found.{RESET}")
         return EXIT_FAILURE
+    unmatched = [pattern for pattern in args.pattern if not select_filesystems(discovered, [pattern])]
+    if not unmatched:
+        return run_on(filesystems, args, screen)
+    # one that is not mounted, or a typo: it was asked for and nothing is checked for it, which is not "healthy"
+    note = one_line(f"{RED}Not checked: no btrfs mount matches {', '.join(unmatched)}.{RESET}")
+    if args.scrub or args.watch:
+        screen.event(note)  # hours before the end
+    code = run_on(filesystems, args, screen)
+    print(note)
+    return code or EXIT_FAILURE
+
+def run_on(filesystems, args, screen):
+    """The run, on the filesystems the patterns select. Returns the exit code."""
     filesystems, skipped = filter_recently_scrubbed(filesystems, args.exclude_recent_scrubbed_days)
     if skipped:
         screen.event(

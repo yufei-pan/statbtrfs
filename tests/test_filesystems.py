@@ -54,6 +54,7 @@ def test_select_filesystems_matches_any_mountpoint():
     (["/"], ["/"]),  # up to 0.54 each of them: `-s /` scrubbed every pool
     (["/mnt/pool1"], ["/mnt/pool1"]),
     (["/mnt/pool1/"], ["/mnt/pool1"]),  # as completion writes it; up to 0.54 none
+    (["pool1/"], ["/mnt/pool1"]),  # the same of a part of the path
     (["/home"], ["/"]),  # another mount of the same filesystem
     (["pool1"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),  # no mount point: a substring, as before
     (["/mnt"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),

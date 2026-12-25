@@ -476,3 +476,18 @@ def test_a_name_is_shown_on_one_line_whatever_it_holds(monkeypatch, capsys, line
     assert shown in out and mount not in out
     assert all(line.isprintable() for line in statbtrfs._COLOR_RX.sub("", out).split("\n")), out
     assert {command[-1] for command in commands} == {mount}  # btrfs gets the name itself
+
+
+@pytest.mark.parametrize("argv, code, notes", [
+    (["/mnt/a", "backup"], statbtrfs.EXIT_FAILURE, 1),
+    (["/mnt/a", "backup", "/mnt/b"], statbtrfs.EXIT_PROBLEMS, 1),  # a problem comes before what was not checked
+    (["-s", "-i", "1", "--scrub-command-lockout", "0", "/mnt/a", "backup"], statbtrfs.EXIT_FAILURE, 2),  # as it starts, too
+    (["/mnt/a"], statbtrfs.EXIT_OK, 0),
+], ids=["table", "problem", "scrub", "all-there"])
+def test_a_pattern_that_matches_no_mount_is_named_and_not_healthy(monkeypatch, capsys, argv, code, notes):
+    # `statbtrfs tank backup` with backup not mounted: up to 0.54 tank's row, no word of backup, and exit 0.
+    FakeBtrfs(["/mnt/a", "/mnt/b"], polls=1, finished=["/mnt/b"], errors=["/mnt/b"]).install(monkeypatch, statbtrfs)
+    assert _run(monkeypatch, argv + ["--color", "never"]) == code
+    out = capsys.readouterr().out.splitlines()
+    assert out.count("Not checked: no btrfs mount matches backup.") == notes
+    assert not notes or out[-1] == "Not checked: no btrfs mount matches backup."
