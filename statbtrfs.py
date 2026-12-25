@@ -618,6 +618,15 @@ def kernel_fs_info(mount):
     return (f"{fsid[:8]}-{fsid[8:12]}-{fsid[12:16]}-{fsid[16:20]}-{fsid[20:]}",
             int.from_bytes(args[8:16], sys.byteorder))
 
+def still_mounted(fs):
+    """fs with those of its mounts that still hold it. -w and -s can run for hours: at a mount point unmounted meanwhile,
+    a btrfs it lies in (the root filesystem) would answer in fs's name, and be scrubbed for it. A mount the kernel can't
+    be asked about is kept: the commands tell."""
+    if fs['uuid'] is None:
+        return fs
+    return dict(fs, mounts=[mount for mount in fs['mounts']
+                            if (kernel_fs_info(mount) or (fs['uuid'],))[0] == fs['uuid']])
+
 def kernel_devices(mount):
     """(how many of its devices btrfs does not have open, the names of those it has open, flagged) of the filesystem
     mounted at mount, or None where the kernel can't be asked (the mount does not open for this user, not Linux, a
@@ -662,6 +671,7 @@ def read_kernel_devices(fs):
 #   show_said, stats_said  what the source said, for the note where the filesystem or its counters could not be read
 Reading = namedtuple('Reading', 'shown used paths missing counters no_counters failed counters_only answered '
                                 'show_said stats_said')
+NOT_MOUNTED = Reading(False, None, [], 0, {}, [], [], False, True, 'no longer mounted', None)  # see still_mounted()
 
 # Run as root, where a mount of the filesystem opens, a read asks the kernel what `btrfs filesystem show` and `btrfs
 # device stats` print, with the calls those two commands make themselves: no btrfs process that can abort (EL7's
@@ -1229,10 +1239,14 @@ def poll_once(filesystems):
     from `btrfs filesystem show` and `btrfs device stats` of its first mount (command_reading). `btrfs scrub status` runs
     for every filesystem; the commands run in one parallel batch. forced: whether btrfs forced it read-only after an
     error (None: mountinfo could not be read; UNTOLD: it looks so in mountinfo and the check could not confirm it).
-    kernel: read_kernel_devices()."""
-    readings = [read_kernel_reading(fs) for fs in filesystems]
+    kernel: read_kernel_devices(). Nothing is asked of a mount point that no longer holds the filesystem, and with none
+    left the reading is NOT_MOUNTED."""
+    asked = [still_mounted(fs) for fs in filesystems]
+    readings = [read_kernel_reading(fs) if fs['mounts'] else NOT_MOUNTED for fs in asked]
     commands = []
-    for fs, reading in zip(filesystems, readings):
+    for fs, reading in zip(asked, readings):
+        if reading is NOT_MOUNTED:
+            continue
         mount = fs['mounts'][0]
         if reading is None:
             commands += [["btrfs", "filesystem", "show", mount], ["btrfs", "device", "stats", mount]]
@@ -1240,11 +1254,14 @@ def poll_once(filesystems):
     outputs = iter(execute_commands(commands))
     forced = forced_read_only_mounts()  # after the commands: as new as they are
     polled = []
-    for fs, reading in zip(filesystems, readings):
+    for fs, mounted, reading in zip(filesystems, asked, readings):
+        if reading is NOT_MOUNTED:
+            polled.append((fs, reading, [], False, None))
+            continue
         if reading is None:
             reading = command_reading(next(outputs), next(outputs))
-        polled.append((fs, reading, next(outputs), None if forced is None else forced_state(fs, forced),
-                       read_kernel_devices(fs)))
+        polled.append((fs, reading, next(outputs), None if forced is None else forced_state(mounted, forced),
+                       read_kernel_devices(mounted)))
     return polled
 
 TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot", "gen_err",
@@ -1526,12 +1543,15 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
         while queue:
             fs = queue.pop(0)
             mount = fs['mounts'][0]
-            via[mount] = scrub_mount(fs)
-            # Forced read-only after an error, it would scrub read-only and could end "finished, OK": the error
-            # comes first. Asked at the start, as it can happen while the run waits.
-            if forced_state(fs, forced_read_only_mounts() or set()) is True:
+            # Both asked at the start, as they can happen while the run waits. Forced read-only after an error, it would
+            # scrub read-only and could end "finished, OK": the error comes first.
+            mounted = still_mounted(fs)
+            if not mounted['mounts']:
+                state, message = 'failed', NOT_MOUNTED.show_said
+            elif forced_state(mounted, forced_read_only_mounts() or set()) is True:
                 state, message = 'failed', "forced read-only after an error; not started by this run"
             else:
+                via[mount] = scrub_mount(mounted)
                 state, message = start_scrub(via[mount])
             if state == 'failed':
                 failed[mount] = message

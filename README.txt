@@ -69,6 +69,9 @@ Upgrading to 0.55 from 0.54:
     btrfs gets the report: 0.54 tried to run itself through sudo, which wanted a password, and exited 1.
   - -s where no temporary file can be made (a full or read-only root, no tmpfs on /tmp) starts its scrubs all the same,
     without the words of a start that fails ("exit code 1"). 0.54 ended in a traceback at the first, exit 1.
+  - A filesystem that is unmounted while -w or -s runs is "no longer mounted", exit 2, and its queued scrub is not started.
+    Where its mount point lies on another btrfs (a btrfs root), 0.54 showed that one in its place, healthy, exit 0, and -s
+    scrubbed that one twice.
   - A pattern that matches no btrfs mount (a filesystem that is not mounted, a typo) is named at the end, "Not checked:
     no btrfs mount matches backup.", and the exit code is 2 where nothing worse was found. 0.54 said nothing and exited 0
     where another pattern matched. A shell's `/mnt/*` names each folder there, so statbtrfs `/mnt/*` exits 2 where one of
