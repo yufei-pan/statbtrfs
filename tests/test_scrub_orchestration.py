@@ -794,6 +794,38 @@ def test_ctrl_c_at_the_prompt_keeps_scrubs_running(monkeypatch):
     assert code == statbtrfs.EXIT_INTERRUPTED
 
 
+def test_ctrl_c_while_a_start_runs_lists_that_scrub_and_offers_to_cancel_it(monkeypatch, capsys):
+    # The start has a session or group of its own, so the Ctrl-C does not stop the scrub: up to 0.54 it was in no list.
+    prompts = _interactive(monkeypatch, "y")
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c"], polls=50).install(monkeypatch, statbtrfs)
+
+    def start(mount):
+        result = fake.start_scrub(mount)
+        if mount == "/mnt/b":
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(statbtrfs, "start_scrub", start)
+    assert _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
+    out = capsys.readouterr().out
+    assert "Still running (started by this run): /mnt/a, /mnt/b" in out, out
+    assert "Never started: /mnt/c" in out
+    assert prompts == ["Cancel 2 running scrubs started by this run? [y/N] "]
+    assert fake.cancelled == ["/mnt/a", "/mnt/b"]
+
+
+def test_ctrl_c_lists_no_scrub_as_started_by_this_run_that_did_not_start(monkeypatch, capsys):
+    # Interrupted at the first sleep, before any poll: what is listed is what this run recorded at its starts.
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c"], polls=50, running=["/mnt/c"], interrupt_on_sleep=1,
+                     start_results={"/mnt/b": ("failed", "ERROR: no")})
+    fake.install(monkeypatch, statbtrfs)
+    assert _run(monkeypatch, ["-s", "-m", "3", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
+    out = capsys.readouterr().out
+    assert "Still running (started by this run): /mnt/a\n" in out, out
+    assert "/mnt/b" not in out.split("Interrupted.")[1]
+    assert "started elsewhere" not in out  # /mnt/c was never read as running before the Ctrl-C
+
+
 def test_describe_scrub():
     assert statbtrfs.describe_scrub(None) == "status unknown"
     assert statbtrfs.describe_scrub(statbtrfs.parse_scrub_status(SCRUB_NEVER)) == "Never"

@@ -89,6 +89,8 @@ Upgrading to 0.55 from 0.54:
   - Behind that fallback on any host, a failed read says "no btrfs on PATH or in /usr/sbin" where that is so.
   - -s starts its scrubs where no temporary file can be made (0.54: a traceback). What btrfs says is lost there: a failed
     start says "exit code 1", also where a scrub is running already.
+  - A Ctrl-C while -s is starting a scrub lists it among those started by this run and offers to cancel it (where the
+    Ctrl-C came before btrfs started it, the cancel says so). 0.54 listed it nowhere and left it running.
   Output:
   - A filesystem with a missing device has a note under the table, "/mnt/pool: 1 of its devices missing.": the cell's
     "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 nothing else said it.

@@ -119,3 +119,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: a filesystem that nobody had ever scrubbed looked scrubbed and clean, and a scrub cancelled after seconds looked as if it had covered everything.
 - Original design was wrong because: each line was read for what its words say, whatever the state: btrfs-progs print these three lines also where there is no scrub to speak of (cmds/scrub.c, 5.10, 6.2 and 6.14: "Total to scrub" is the used bytes unless the scrub is running, when "Bytes scrubbed" follows).
 - Lesson: take a figure from a tool's reply only in the state it is true of, and show none otherwise; the test on the real reply of a filesystem never scrubbed asserted its status alone, and the cells were asserted on a made-up reply.
+
+## 2026-12-25 statbtrfs 0.55: an action that an interrupt cannot take back is recorded before it is asked for
+- Changed: a Ctrl-C while -s is starting a scrub lists that scrub under "Still running (started by this run)" and offers to cancel it. A start that fails, or finds a scrub running already, is taken out again.
+- Why we had to change: the interrupt stops statbtrfs, not `btrfs scrub start`, which has a session or group of its own: the scrub ran on, and "Interrupted." named it nowhere, neither as running nor as never started.
+- Original design was wrong because: it recorded the start from the answer, and an interrupt can come between the action and its answer.
+- Lesson: where the action goes on without its caller, write it down first and correct the record from the answer. The other side of it: an interrupt that came before the action happened lists one that is not there, and the cancel says "not running"; and one that came during the start of a scrub already running elsewhere offers to cancel that one.

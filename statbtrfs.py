@@ -1572,7 +1572,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
     has been scrubbed. Prints a per-filesystem summary and returns the exit code."""
     max_running = args.max_scrub_count if args.max_scrub_count >= 1 else os.cpu_count()
     queue = list(filesystems)
-    started = []      # mounts this run started
+    started = []      # mounts this run started, or is starting
     adopted = []      # mounts that were already running when we tried
     failed = {}       # mount -> why the start failed
     via = {}          # mount -> the mount of that filesystem its scrub was started through, for scrub_interrupted()
@@ -1599,14 +1599,19 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
                 state, message = 'failed', "forced read-only after an error; not started by this run"
             else:
                 via[mount] = scrub_mount(mounted)
+                # Listed before the start: the command has a session or group of its own, so a Ctrl-C while it runs leaves
+                # the scrub going.
+                started.append(mount)
+                unconfirmed.add(mount)
                 state, message = start_scrub(via[mount])
+                if state != 'started':
+                    started.remove(mount)
+                    unconfirmed.discard(mount)
             if state == 'failed':
                 failed[mount] = message
                 screen.event(f"{RED}Could not start scrub on {mount}: {message}{RESET}")
                 continue
             if state == 'started':
-                started.append(mount)
-                unconfirmed.add(mount)
                 kind = "read-only scrub (repairs nothing)" if is_read_only(via[mount]) else "scrub"
                 through = f" (through {via[mount]})" if via[mount] != mount else ""
                 screen.event(f"{YELLOW}Started {kind} on {mount}{through}{RESET}")
