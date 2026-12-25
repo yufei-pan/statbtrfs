@@ -172,6 +172,7 @@ def _run(monkeypatch, capsys, polls, argv=()):
     monkeypatch.setattr(statbtrfs, "start_scrub", lambda mount: ("started", ""))
     monkeypatch.setattr(statbtrfs.time, "sleep", sleep)
     monkeypatch.setattr(statbtrfs.time, "time", lambda: run.clock[0])
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: run.clock[0])
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",
                         lambda rows, header=None, **k: run.rows.extend(rows) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never", *argv])

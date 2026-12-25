@@ -127,6 +127,7 @@ def _main(monkeypatch, capsys, tmp_path, argv, shows, scrubs, sudo):
     monkeypatch.setattr(statbtrfs, "start_scrub", lambda mount: started.append(mount) or ("started", ""))
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(statbtrfs.time, "time", lambda: clock[0])
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never", *argv])
     code = statbtrfs.main()
     return code, rows, started, capsys.readouterr().out.splitlines(), replies.calls

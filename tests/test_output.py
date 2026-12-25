@@ -387,6 +387,7 @@ def _scrub_run(monkeypatch, capsys, is_tty):
     monkeypatch.setattr(statbtrfs, "start_scrub", lambda mount: ("started", ""))
     clock = {"now": 1_000_000.0}
     monkeypatch.setattr(statbtrfs.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: clock["now"])
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
     _tty(monkeypatch, is_tty)
     _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"])

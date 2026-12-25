@@ -329,6 +329,20 @@ def test_first_wave_respects_max_and_refill_waits_for_lockout(monkeypatch, capsy
     assert "All scrubs finished." in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("fake, argv", [
+    (dict(mounts=["/mnt/a", "/mnt/b"], polls=1), ["-m", "1"]),  # the lockout between two starts
+    (dict(mounts=["/mnt/a"], old_progs=True, start_results={"/mnt/a": ("started", "")}), []),  # the hold of no record
+], ids=["lockout", "hold"])
+def test_a_clock_set_back_during_the_run_holds_nothing_up(monkeypatch, capsys, fake, argv):
+    # An hour back after the first poll (a clock set right by hand, NTP's step). Up to 0.54 both waits counted on the wall
+    # clock: -s started nothing for that hour, or did not end.
+    fake = FakeBtrfs(**fake).install(monkeypatch, statbtrfs)
+    monkeypatch.setattr(statbtrfs.time, "time", lambda: fake.clock - (3600 if fake.sleeps >= 2 else 0))
+    t0 = fake.clock
+    assert _run(monkeypatch, ["-s", "-i", "2"] + argv) == statbtrfs.EXIT_OK, capsys.readouterr().out
+    assert fake.clock - t0 < 60
+
+
 def test_old_progs_scrub_is_followed_until_it_finishes(monkeypatch, capsys):
     # btrfs-progs 4.9.1: "no stats available" for the first seconds, then "running for"; well past the lockout.
     fake = FakeBtrfs(["/mnt/a"], polls=20, stats_delay=3, old_progs=True).install(monkeypatch, statbtrfs)

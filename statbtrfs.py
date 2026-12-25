@@ -1471,7 +1471,7 @@ def held_scrubs(mounts, status, since, seen_running):
 
     since is this run's memory of when each reading began. seen_running are the mounts this run knows had a
     scrub, as `interrupted` on any other is left from long ago."""
-    now = time.time()
+    now = time.monotonic()
     held = set()
     for mount in mounts:
         scrub_data = status.scrubs.get(mount)
@@ -1522,7 +1522,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             else:
                 adopted.append(mount)
                 screen.event(f"{YELLOW}Scrub already running on {mount}; counting it as running{RESET}")
-            last_start = time.time()
+            last_start = time.monotonic()
             return
 
     try:
@@ -1537,7 +1537,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             unconfirmed.clear()
             screen.show(status_table(status.rows), status.notes)
             # A scrub just started may not show as running yet: wait out the lockout before trusting the count.
-            locked = last_start is not None and time.time() - last_start <= args.scrub_command_lockout
+            locked = last_start is not None and time.monotonic() - last_start <= args.scrub_command_lockout
             if queue and len(running) < max_running and not locked:
                 start_next()
             elif not queue and not running and not locked:
