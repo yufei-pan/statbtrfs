@@ -414,6 +414,18 @@ def test_a_scrub_with_a_record_of_its_own_is_the_result_whatever_was_there_befor
     assert code == statbtrfs.EXIT_OK
 
 
+def test_an_older_record_is_known_as_one_where_the_first_look_lost_the_lock(monkeypatch, capsys):
+    # /var/lib/btrfs full or read-only, and another reader holds the record as -s first looks: up to 0.54, which looked
+    # once, the older record was then this scrub's result, "All scrubs finished.", exit 0.
+    fake = FakeBtrfs(["/mnt/a"], finished=["/mnt/a"], replies={"/mnt/a": [SCRUB_FAILED_LOCKED_WARNING]},
+                     start_results={"/mnt/a": ("started", "WARNING: status recording disabled")})
+    fake.install(monkeypatch, statbtrfs)
+    code = _run(monkeypatch, ["-s", "-i", "2", "--color", "never"])
+    out = capsys.readouterr().out
+    assert "Scrubs ended; 1 left no record." in out, out
+    assert code == statbtrfs.EXIT_FAILURE
+
+
 FAILED_READS = [SCRUB_FAILED_LOCKED, SCRUB_FAILED_LOCKED_WARNING, SCRUB_FAILED_READ]
 
 

@@ -91,6 +91,8 @@ Upgrading to 0.55 from 0.54:
     start says "exit code 1", also where a scrub is running already.
   - A Ctrl-C while -s is starting a scrub lists it among those started by this run and offers to cancel it (where the
     Ctrl-C came before btrfs started it, the cancel says so). 0.54 listed it nowhere and left it running.
+  - -d, and -s's first look at each record, read a scrub record again where another reader held it or the scrub was just
+    ending: 0.54 read once, so -d scrubbed a filesystem again that was scrubbed within the days given.
   Output:
   - A filesystem with a missing device has a note under the table, "/mnt/pool: 1 of its devices missing.": the cell's
     "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 nothing else said it.

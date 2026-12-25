@@ -1,6 +1,8 @@
+import pytest
+
 import statbtrfs
-from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_OLD_FINISHED_OK, SCRUB_OLD_RUNNING, SCRUB_RESUMED, SCRUB_RUNNING,
-                   reply)
+from fakes import (SCRUB_FAILED_LOCKED_WARNING, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_OLD_FINISHED_OK, SCRUB_OLD_INTERRUPTED,
+                   SCRUB_OLD_RUNNING, SCRUB_RESUMED, SCRUB_RUNNING, reply)
 
 
 def _fs(*mounts):
@@ -49,6 +51,38 @@ def test_filter_recent_reads_old_progs(monkeypatch):
     _serve_scrub_status(monkeypatch, {"/mnt/done": SCRUB_OLD_FINISHED_OK, "/mnt/run": SCRUB_OLD_RUNNING})
     done, run = _fs("/mnt/done"), _fs("/mnt/run")
     assert statbtrfs.filter_recently_scrubbed([done, run], 7) == ([run], [done])
+
+
+@pytest.mark.parametrize("unclear", [SCRUB_FAILED_LOCKED_WARNING, SCRUB_OLD_INTERRUPTED], ids=["lock", "at-the-end"])
+def test_filter_recent_reads_again_where_the_record_does_not_tell(monkeypatch, unclear):
+    # Another reader holds btrfs's status file, or the scrub is just ending: up to 0.54 the one read decided, and a filesystem
+    # scrubbed the day before was scrubbed again. Only the unclear one is read again.
+    monkeypatch.setattr(statbtrfs.time, "time",
+                        lambda: statbtrfs.parse_scrub_time_to_epoch("Sat Nov  7 02:55:51 2026") + 24 * 3600)
+    waits = []
+    monkeypatch.setattr(statbtrfs.time, "sleep", waits.append)
+    replies = {"/mnt/a": [SCRUB_OLD_FINISHED_OK], "/mnt/b": [unclear, SCRUB_OLD_FINISHED_OK]}
+    asked = []
+
+    def execute_commands(commands):
+        asked.append([command[-1] for command in commands])
+        return [reply(replies[command[-1]].pop(0)) for command in commands]
+
+    monkeypatch.setattr(statbtrfs, "execute_commands", execute_commands)
+    a, b = _fs("/mnt/a"), _fs("/mnt/b")
+    assert statbtrfs.filter_recently_scrubbed([a, b], 7) == ([], [a, b])
+    assert asked == [["/mnt/a", "/mnt/b"], ["/mnt/b"]]
+    assert waits == [statbtrfs.REREAD_SECONDS]
+
+
+def test_filter_recent_keeps_a_filesystem_whose_record_is_never_read(monkeypatch):
+    monkeypatch.setattr(statbtrfs.time, "sleep", lambda seconds: None)
+    asked = []
+    monkeypatch.setattr(statbtrfs, "execute_commands",
+                        lambda commands: asked.append(1) or [reply(SCRUB_FAILED_LOCKED_WARNING) for _ in commands])
+    fs = _fs("/mnt/a")
+    assert statbtrfs.filter_recently_scrubbed([fs], 7) == ([fs], [])
+    assert len(asked) == 1 + statbtrfs.REREAD_COUNT
 
 
 def test_filter_recent_skips_a_scrub_finished_after_a_resume(monkeypatch):

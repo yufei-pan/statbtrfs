@@ -1198,9 +1198,20 @@ def recheck_skipped(skipped_filesystems, before):
     return now, not unchanged
 
 def read_scrubs(filesystems):
-    """parse_scrub_status() of each filesystem's scrub record, as btrfs tells it of its first mount."""
-    return [parse_scrub_status(output) for output in execute_commands(
-        [["btrfs", "scrub", "status", fs['mounts'][0]] for fs in filesystems])]
+    """parse_scrub_status() of each filesystem's scrub record, as btrfs tells it of its first mount. Those that do not tell
+    (UNCLEAR_READINGS) are read again, as reread_unclear() does: -d and -s's first look decide on this one read."""
+    def read(some):
+        return [parse_scrub_status(output) for output in execute_commands(
+            [["btrfs", "scrub", "status", fs['mounts'][0]] for fs in some])]
+    scrubs = read(filesystems)
+    for _ in range(REREAD_COUNT):
+        again = [i for i, scrub in enumerate(scrubs) if scrub["scrub_status"] in UNCLEAR_READINGS]
+        if not again:
+            break
+        time.sleep(REREAD_SECONDS)
+        for i, scrub in zip(again, read([filesystems[i] for i in again])):
+            scrubs[i] = scrub
+    return scrubs
 
 def filter_recently_scrubbed(filesystems, exclude_recent_days):
     """Split filesystems into (kept, skipped): skipped finished a scrub within exclude_recent_days."""
@@ -1538,11 +1549,12 @@ SCRUB_HOLD_SECONDS = 10
 # `interrupted` (printed for about a millisecond as a scrub ends). Both measured on EL7 (btrfs-progs 4.9.1): a
 # collision in 3.7-4% of pairs of statbtrfs runs started together, a lone `interrupted` once in ~20,000 reads. Both last
 # about 1 ms, so the next read is clean; three reads cap the cost of a real failure (an unreadable status, a scrub that
-# stays interrupted) at 1.5 s per run.
+# stays interrupted) at 1.5 s for each place that reads once.
 REREAD_COUNT = 3
 REREAD_SECONDS = 0.5
+UNCLEAR_READINGS = ("unknown", "interrupted")
 
-def reread_unclear(filesystems, status, unclear=("unknown", "interrupted")):
+def reread_unclear(filesystems, status, unclear=UNCLEAR_READINGS):
     """status, read again while any scrub reading is one of unclear (up to REREAD_COUNT times)."""
     for _ in range(REREAD_COUNT):
         if not any(scrub["scrub_status"] in unclear for scrub in status.scrubs.values()):

@@ -168,11 +168,3 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   then fails, or, where that path lies on another btrfs (a btrfs root), is about that one's scrub. As in 0.54.
 - Why: the advice is made from the mounts found at the start, not from those still there.
 - Revisit when: the next version.
-
-### -s can take an older record for its own scrub's where its first look at the record failed
-- Kind: deferred
-- What the operator sees: three things at once: /var/lib/btrfs is full or read-only, it holds an older record, and another
-  `btrfs scrub status` holds that record's lock at the moment -s first looks. The older record is then shown as this scrub's
-  result, "All scrubs finished.", exit 0. As in 0.54, which did so without the lock too.
-- Why: that first look is made once, where the reads of the table are made again.
-- Revisit when: the next version.

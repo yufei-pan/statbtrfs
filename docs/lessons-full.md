@@ -125,3 +125,9 @@ entries go last, in the same commit as the change:
 - Why we had to change: the interrupt stops statbtrfs, not `btrfs scrub start`, which has a session or group of its own: the scrub ran on, and "Interrupted." named it nowhere, neither as running nor as never started.
 - Original design was wrong because: it recorded the start from the answer, and an interrupt can come between the action and its answer.
 - Lesson: where the action goes on without its caller, write it down first and correct the record from the answer. The other side of it: an interrupt that came before the action happened lists one that is not there, and the cancel says "not running"; and one that came during the start of a scrub already running elsewhere offers to cancel that one.
+
+## 2026-12-25 statbtrfs 0.55: a read that decides an action is read again like the reads that report
+- Changed: the read of the scrub records that -d decides on, and the one -s takes before its first start, is repeated (3 times, 0.5 s apart) for each record that reads `unknown` or `interrupted`.
+- Why we had to change: `statbtrfs -s -d 7` beside another reader of the status file scrubbed a filesystem again that was scrubbed within the 7 days, for hours, without a word why; and where /var/lib/btrfs was full or read-only, -s took an older record for its own scrub's, "All scrubs finished.", exit 0.
+- Original design was wrong because: 0.41 made the table's reads repeat and left these two, which are not shown and so were not thought of as reads.
+- Lesson: the rule for a tool's momentary failure belongs to every read of it, first of all to one that decides what is done.
