@@ -61,8 +61,8 @@ Upgrading to 0.55 from 0.54:
   Look at your cron jobs and scripts first: these change what a run selects, or its exit code.
   - A btrfs mount point selects its filesystem alone (`/mnt/pool1`, `/mnt/pool1/`, or `/` where the root is btrfs), without
     those mounted below it. 0.54 took /mnt/pool10 for `/mnt/pool1` too, /mnt/data2 and /mnt/data/backup for `/mnt/data`, and
-    every pool for `/`, also with -s; for `/mnt/data/` it took only those below. For all of them write '/mnt/data*', and for
-    every pool give no pattern.
+    every pool for `/`, also with -s; for `/mnt/data/` it took only those below. For those below write '/mnt/data/*',
+    for all of them '/mnt/data*', and for every pool give no pattern.
   - Anything else is found anywhere in a mount point, as before: `/mnt/pool` in pool1 to pool9, and `/mnt/pool1` in
     /mnt/pool10 while pool1 is not mounted. Write `/mnt/pool1/` in a cron job, as completion does: it takes no such neighbour,
     and is "Not checked", exit 2, while pool1 is not mounted.
