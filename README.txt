@@ -6,7 +6,8 @@ usage: statbtrfs [-h] [-s | -w] [-i INTERVAL] [-m MAX_SCRUB_COUNT]
 Check Btrfs filesystem status.
 
 positional arguments:
-  pattern               Patterns to filter btrfs mounts. Default="*"
+  pattern               Mount points, each for its filesystem alone; anything else is a pattern, for every
+                        btrfs mount it is found in. Default="*"
 
 options:
   -h, --help            show this help message and exit
@@ -28,22 +29,24 @@ options:
   -V, --version         show program's version number and exit
 
 Exit status: 0 healthy; 1 problems found (device errors, scrub errors, missing devices, or a
-filesystem forced read-only after an error); 2 the check failed (no matching mounts, an unreadable
-filesystem, a scrub status or device stats that could not be read, a scrub that did not complete, an
-unreadable /proc/self/mountinfo, or a filesystem that could not be asked whether it was forced
-read-only, no root); 130 interrupted; 141 the reader of stdout went away (| head).
+filesystem forced read-only after an error); 2 the check failed (no btrfs mount, or a pattern that matches
+none, an unreadable filesystem, a scrub status or device stats that could not be read, a scrub that did
+not complete or left no record, an unreadable /proc/self/mountinfo, or a filesystem that could not be
+asked whether it was forced read-only, no root); 130 interrupted; 141 the reader of stdout went away
+(| head).
 
 Known limitations (see docs/limitations.md):
-  - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs missing from sudo's PATH shows as
-    "Could not fetch complete info for <mount>: sudo: a password is required" rather than "btrfs not found".
+  - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs that your PATH or an sbin folder has and
+    sudo's PATH lacks shows as "Could not fetch complete info for <mount>: sudo: a password is required", with no word of
+    btrfs.
   - On a terminal, the status and cancel commands and the scrub start run through `sudo -n`, so a sudo that signs
     in with no question (an ssh agent, Kerberos) and remembers nothing at that moment refuses them: "Could not fetch
     complete info", "Could not start scrub".
     Give btrfs NOPASSWD, or set `Defaults noninteractive_auth` (sudo 1.9.10 or later; not where pam_faillock is
     set, as it then counts each refused password sudo as a failed login).
   - With no terminal and a sudo that wants a password for btrfs, each run counts one failed login with pam_faillock
-    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for btrfs, or
-    running statbtrfs as root, avoids it.
+    (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for all of btrfs
+    (the path that `command -v btrfs` gives as root, no arguments), or running statbtrfs as root, avoids it.
   - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
     first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
     one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
@@ -51,6 +54,61 @@ Known limitations (see docs/limitations.md):
   - Run as root, while a disk's SCSI host is in error recovery (a failing disk, a lost path), a read waits in
     statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
     returns (0.52 took as long to print its table, but a signal ended it within seconds).
+  - A full path that is not mounted is a pattern: `/mnt/pool1` then takes /mnt/pool10 in its place, exit 0, also with -s.
+    `/mnt/pool1/`, with the slash at its end, does not.
+
+Upgrading to 0.55 from 0.54:
+  Look at your cron jobs and scripts first: these change what a run selects, or its exit code.
+  - A btrfs mount point selects its filesystem alone (`/mnt/pool1`, `/mnt/pool1/`, or `/` where the root is btrfs), without
+    those mounted below it. 0.54 took /mnt/pool10 for `/mnt/pool1` too, /mnt/data2 and /mnt/data/backup for `/mnt/data`, and
+    every pool for `/`, also with -s; for `/mnt/data/` it took only those below. For all of them write '/mnt/data*', and for
+    every pool give no pattern.
+  - Anything else is found anywhere in a mount point, as before: `/mnt/pool` in pool1 to pool9, and `/mnt/pool1` in
+    /mnt/pool10 while pool1 is not mounted. Write `/mnt/pool1/` in a cron job, as completion does: it takes no such neighbour,
+    and is "Not checked", exit 2, while pool1 is not mounted.
+  - A pattern that matches no btrfs mount is named, "Not checked: no btrfs mount matches backup.", and the exit code is 2
+    (1 beside a problem): 0.54 exited 0 where another pattern matched. A shell's /mnt/* names every folder there: quote it.
+  - -s exits 2 where btrfs can't record the scrub (/var/lib/btrfs full or read-only: free the space, or mount a tmpfs there):
+    "btrfs kept no record of this scrub". 0.54 showed an older record, or none, as this scrub's result, exit 0.
+  Reported now, healthy in 0.54:
+  - A filesystem unmounted while -w or -s runs is "no longer mounted", exit 2, and its queued scrub is not started: where
+    its mount point lay on another btrfs (a btrfs root), 0.54 showed and scrubbed that one in its place.
+  - A `btrfs device stats` that a signal killed part way is read again, and is a failed read, exit 2, where that one is
+    killed too.
+  - A filesystem with a no-break or a wide space in its mount point (from a label): 0.54 left it out.
+  - A scrub that btrfs refuses to start, where the program that started statbtrfs ignores SIGCHLD: 0.54 said "Started scrub" and
+    showed the last record as its result.
+  Works now:
+  - btrfs is found in /usr/sbin, /sbin and /usr/local/sbin too, after PATH. Under cron's PATH 0.54 said "btrfs not found on
+    PATH", exit 2 (EL7, SUSE, Fedora).
+  - With no terminal, a user with a password rule for everything beside NOPASSWD for all of btrfs (the path that
+    `command -v btrfs` gives as root, no arguments) gets the report. 0.54 exited 1, with one failed login a run.
+  - A run that began at a terminal and outlives it (`nohup`, a logout), behind the per-command sudo, tries one plain `sudo`
+    then, as a run that begins with none does, and goes on with `sudo -n` where that is refused. With a password sudo 0.54
+    left one failed login a command, which locks the account; now it is one.
+  - Behind the per-command sudo fallback on an EL7 terminal, a btrfs that aborted is read again (0.54: exit 2, or one
+    filesystem on two rows).
+  - Behind that fallback on any host, a failed read says "no btrfs on PATH or in /usr/sbin" where that is so.
+  - -s starts its scrubs where no temporary file can be made (0.54: a traceback). What btrfs says is lost there: a failed
+    start says "exit code 1", also where a scrub is running already.
+  - A Ctrl-C while -s is starting a scrub lists it among those started by this run and offers to cancel it (where the
+    Ctrl-C came before btrfs started it, the cancel says so). 0.54 listed it nowhere and left it running. A scrub that was
+    running before is listed as started elsewhere, and not cancelled.
+  - -d, and -s's first look at each record, read a scrub record again where another reader held it or the scrub was just
+    ending: 0.54 read once, so -d scrubbed a filesystem again that was scrubbed within the days given.
+  - The embedded multiCMD is now 1.85. It runs whenever the installed multiCMD is older than 1.85, missing, or fails to
+    import. Reports and exit codes do not change. A Ctrl-C while -s cancels its scrubs now ends the run within about 6 s also
+    where the start of `btrfs` hangs (a dead mount): 0.54 could wait there until the mount answered.
+  Output:
+  - A filesystem with a missing device has a note under the table, "/mnt/pool: 1 of its devices missing.": the cell's
+    "1 missing" stands after the device paths, which an ordinary terminal cuts, and in 0.54 only the exit code told.
+  - With current btrfs-progs, a filesystem never scrubbed reads N/A under scrub_rate, scrubbed_data and error_summary, and an
+    aborted or interrupted scrub N/A under scrubbed_data: 0.54 showed 0.00B/s, a green OK and the filesystem's used bytes.
+    EL7's btrfs-progs 4.9.1 read as before.
+  - A table in a pipe or a file is whole, not cut to the width of the terminal the command was typed in, unless `COLUMNS` is
+    in the environment, as under `watch`. sudo drops it: without root, run `watch` itself through sudo (`sudo watch statbtrfs`).
+  - Characters of a mount point that can't be printed show as \n, \x1b or \udcff: in 0.54 a line break split the table,
+    and a name that is not UTF-8 ended the run in a traceback.
 
 Upgrading to 0.54 from 0.53:
   - The embedded multiCMD is now 1.83. It runs whenever the installed multiCMD is older than 1.83, missing, or

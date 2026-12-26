@@ -19,15 +19,21 @@ def _assume_root(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _libc_fatal_stderr_restored():
-    """acquire_root() run as root (every main() under _assume_root) sets LIBC_FATAL_STDERR_ in this process's
-    environment: put it back as it was after each test."""
-    saved = os.environ.get("LIBC_FATAL_STDERR_")
+def _environment_restored(monkeypatch):
+    """main() adds the sbin folders to PATH, and acquire_root() run as root (every main() under _assume_root) sets
+    LIBC_FATAL_STDERR_, in this process's environment: put both back as they were after each test. The folders added are
+    none that this machine has, so that its own btrfs is never found through them."""
+    import statbtrfs
+
+    monkeypatch.setattr(statbtrfs, "SBIN_PATH", "/nonexistent/sbin", raising=False)
+    monkeypatch.delenv("COLUMNS", raising=False)  # it cuts a table in a pipe, and pytest-xdist sets it for its workers
+    saved = {name: os.environ.get(name) for name in ("LIBC_FATAL_STDERR_", "PATH")}
     yield
-    if saved is None:
-        os.environ.pop("LIBC_FATAL_STDERR_", None)
-    else:
-        os.environ["LIBC_FATAL_STDERR_"] = saved
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
 
 @pytest.fixture(autouse=True)

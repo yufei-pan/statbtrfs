@@ -1,4 +1,5 @@
 """-s orchestration (#7): starting scrubs, -m / lockout, failures, summary and Ctrl-C."""
+import errno
 import os
 import signal
 import sys
@@ -28,6 +29,7 @@ from fakes import (
 
 # The unguarded function (conftest wraps statbtrfs.run_detached to block real btrfs commands).
 run_detached = statbtrfs.run_detached
+start_scrub = statbtrfs.start_scrub
 
 
 def _run(monkeypatch, argv):
@@ -81,6 +83,32 @@ def test_exec_failure_is_a_failed_start_not_a_crash(monkeypatch):
     state, message = statbtrfs.start_scrub("/mnt/a")
     assert state == "failed"
     assert "Resource temporarily unavailable" in message
+
+
+def _no_temporary_folder():
+    raise FileNotFoundError(errno.ENOENT, "No usable temporary directory found in ['/tmp', '/var/tmp', '/usr/tmp', '/']")
+
+
+def test_with_no_temporary_folder_the_scrubs_start_all_the_same(monkeypatch, capsys):
+    # A full or read-only root with no tmpfs on /tmp: up to 0.54 a traceback at the first filesystem, and none scrubbed.
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b"]).install(monkeypatch, statbtrfs)
+    begin = fake.start_scrub
+    monkeypatch.setattr(statbtrfs, "start_scrub", start_scrub)
+    monkeypatch.setattr(statbtrfs, "run_detached", run_detached)
+    monkeypatch.setattr(statbtrfs.tempfile, "TemporaryFile", _no_temporary_folder)
+    monkeypatch.setattr(statbtrfs.subprocess, "call", lambda command, **k: begin(command[-1]) and 0)
+    code = _run(monkeypatch, ["-s", "--color", "never"])
+    out = capsys.readouterr().out
+    assert [mount for mount, _clock in fake.started] == ["/mnt/a", "/mnt/b"], out
+    assert "All scrubs finished." in out and code == statbtrfs.EXIT_OK, out
+
+
+def test_with_no_temporary_folder_a_command_runs_and_its_exit_code_is_known(monkeypatch):
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
+    monkeypatch.setattr(statbtrfs.tempfile, "TemporaryFile", _no_temporary_folder)
+    assert run_detached([sys.executable, "-c", "print('lost'); raise SystemExit(3)"]) == (3, "")
+    code, output = run_detached(["/nonexistent/btrfs"])
+    assert code == 127 and "/nonexistent/btrfs" in output
 
 
 @pytest.mark.parametrize("use_sudo, terminal, plain, prefix, own_group", [
@@ -224,10 +252,15 @@ def _scrub_one_filesystem(monkeypatch, capsys, read_only):
     """-s on one filesystem mounted at /mnt/a and /mnt/b; the commands `btrfs scrub start` was given."""
     _mounted(monkeypatch, read_only=read_only)
     show = make_show(uuid_for(1))
-    install_status(monkeypatch, statbtrfs, {m: (show, STATS_ZERO, SCRUB_FINISHED_OK) for m in ("/mnt/a", "/mnt/b")})
+    replies = install_status(monkeypatch, statbtrfs, {m: (show, STATS_ZERO, SCRUB_NEVER) for m in ("/mnt/a", "/mnt/b")})
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: None)
     seen = []
-    monkeypatch.setattr(statbtrfs, "run_detached", lambda cmd: seen.append(cmd) or (0, "scrub started"))
+
+    def start(command):
+        seen.append(command)
+        replies.mapping.update({("btrfs", "scrub", "status", m): SCRUB_FINISHED_OK for m in ("/mnt/a", "/mnt/b")})
+        return 0, "scrub started"
+    monkeypatch.setattr(statbtrfs, "run_detached", start)
     _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"])
     return seen, capsys.readouterr().out
 
@@ -309,6 +342,21 @@ def test_first_wave_respects_max_and_refill_waits_for_lockout(monkeypatch, capsy
     assert "All scrubs finished." in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("fake, argv, code", [
+    (dict(mounts=["/mnt/a", "/mnt/b"], polls=1), ["-m", "1"], statbtrfs.EXIT_OK),  # the lockout between two starts
+    (dict(mounts=["/mnt/a"], old_progs=True, start_results={"/mnt/a": ("started", "")}), [],  # the hold of no record
+     statbtrfs.EXIT_FAILURE),
+], ids=["lockout", "hold"])
+def test_a_clock_set_back_during_the_run_holds_nothing_up(monkeypatch, capsys, fake, argv, code):
+    # An hour back after the first poll (a clock set right by hand, NTP's step). Up to 0.54 both waits counted on the wall
+    # clock: -s started nothing for that hour, or did not end.
+    fake = FakeBtrfs(**fake).install(monkeypatch, statbtrfs)
+    monkeypatch.setattr(statbtrfs.time, "time", lambda: fake.clock - (3600 if fake.sleeps >= 2 else 0))
+    t0 = fake.clock
+    assert _run(monkeypatch, ["-s", "-i", "2"] + argv) == code, capsys.readouterr().out
+    assert fake.clock - t0 < 60
+
+
 def test_old_progs_scrub_is_followed_until_it_finishes(monkeypatch, capsys):
     # btrfs-progs 4.9.1: "no stats available" for the first seconds, then "running for"; well past the lockout.
     fake = FakeBtrfs(["/mnt/a"], polls=20, stats_delay=3, old_progs=True).install(monkeypatch, statbtrfs)
@@ -332,8 +380,50 @@ def test_a_scrub_that_never_reports_does_not_hold_the_run_for_ever(monkeypatch, 
     t0 = fake.clock
     code = _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "2"])
     assert statbtrfs.SCRUB_HOLD_SECONDS <= fake.clock - t0 <= statbtrfs.SCRUB_HOLD_SECONDS + 4
-    assert "/mnt/a: Never" in capsys.readouterr().out
+    assert "/mnt/a: btrfs kept no record of this scrub" in capsys.readouterr().out
+    assert code == statbtrfs.EXIT_FAILURE
+
+
+@pytest.mark.parametrize("old_progs", [True, False], ids=["4.9.1", "modern"])
+def test_an_older_record_or_none_is_not_the_result_of_this_runs_scrub(monkeypatch, capsys, old_progs):
+    # /var/lib/btrfs full or read-only: btrfs warns that it can't record the scrub, exits 0, and `btrfs scrub status` goes
+    # on telling of the scrub before, or of none. 0.54: "All scrubs finished.", "/mnt/a: finished, OK", exit 0.
+    mounts = ["/mnt/a", "/mnt/b"]
+    fake = FakeBtrfs(mounts, finished=["/mnt/a"], old_progs=old_progs,
+                     start_results={m: ("started", "WARNING: status recording disabled") for m in mounts})
+    fake.install(monkeypatch, statbtrfs)
+    code = _run(monkeypatch, ["-s", "-i", "2", "--color", "never"])
+    out = capsys.readouterr().out
+    assert "Scrubs ended; 2 left no record." in out, out
+    for mount in mounts:
+        assert f"  {mount}: btrfs kept no record of this scrub, so whether it finished and what it found is not known" in out
+    assert "finished, OK" not in out
+    assert code == statbtrfs.EXIT_FAILURE
+
+
+@pytest.mark.parametrize("old_progs", [True, False], ids=["4.9.1", "modern"])
+def test_a_scrub_with_a_record_of_its_own_is_the_result_whatever_was_there_before(monkeypatch, capsys, old_progs):
+    # The control: /mnt/a had a record, /mnt/b none, and /mnt/c's scrub was running already (its record's date stays).
+    FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c"], finished=["/mnt/a"], running=["/mnt/c"], polls=4,
+              old_progs=old_progs).install(monkeypatch, statbtrfs)
+    code = _run(monkeypatch, ["-s", "-i", "2", "--color", "never"])
+    out = capsys.readouterr().out
+    assert "All scrubs finished." in out, out
+    assert "  /mnt/a: finished, OK" in out and "  /mnt/b: finished, OK" in out
+    assert "  /mnt/c: was already running; finished, OK" in out
     assert code == statbtrfs.EXIT_OK
+
+
+def test_an_older_record_is_known_as_one_where_the_first_look_lost_the_lock(monkeypatch, capsys):
+    # /var/lib/btrfs full or read-only, and another reader holds the record as -s first looks: up to 0.54, which looked
+    # once, the older record was then this scrub's result, "All scrubs finished.", exit 0.
+    fake = FakeBtrfs(["/mnt/a"], finished=["/mnt/a"], replies={"/mnt/a": [SCRUB_FAILED_LOCKED_WARNING]},
+                     start_results={"/mnt/a": ("started", "WARNING: status recording disabled")})
+    fake.install(monkeypatch, statbtrfs)
+    code = _run(monkeypatch, ["-s", "-i", "2", "--color", "never"])
+    out = capsys.readouterr().out
+    assert "Scrubs ended; 1 left no record." in out, out
+    assert code == statbtrfs.EXIT_FAILURE
 
 
 FAILED_READS = [SCRUB_FAILED_LOCKED, SCRUB_FAILED_LOCKED_WARNING, SCRUB_FAILED_READ]
@@ -372,7 +462,7 @@ def test_a_failed_status_read_does_not_free_a_max_slot(monkeypatch):
 def test_the_hold_outlasts_a_long_interval(monkeypatch):
     # A reading must hold for the whole hold: the last running reading may be long past.
     fake = FakeBtrfs(
-        ["/mnt/a"], polls=6, old_progs=True, replies={"/mnt/a": [None, SCRUB_FAILED_LOCKED]},
+        ["/mnt/a"], polls=6, old_progs=True, replies={"/mnt/a": [None, None, SCRUB_FAILED_LOCKED]},
     ).install(monkeypatch, statbtrfs)
     _run(monkeypatch, ["-s", "-i", "60"])
     assert fake.state["/mnt/a"] == "finished"
@@ -632,14 +722,14 @@ def test_ctrl_c_cancel_names_the_resume_through_the_mount_that_is_not_read_only(
 
 
 def test_ctrl_c_cancel_that_failed_on_a_filesystem_of_two_mounts_names_its_first(monkeypatch, capsys):
-    # The scrub went through /mnt/b (/mnt/a is read-only) and ended while the question waited: the failure and its
-    # advice name /mnt/a, the filesystem's first mount, as its row does; nothing says it was cancelled.
+    # The scrub went through /mnt/b (/mnt/a is read-only) and ended while the question waited: the cancel and its advice go
+    # through /mnt/b too, which the scrub holds (/mnt/a may be unmounted by then); the filesystem goes by its first mount.
     _mounted(monkeypatch, read_only={"/mnt/a"})
     _interactive(monkeypatch, "y")
     show = make_show(uuid_for(1))
     cm = install_status(monkeypatch, statbtrfs, {m: (show, STATS_ZERO, SCRUB_RUNNING) for m in ("/mnt/a", "/mnt/b")})
-    cancel = ("btrfs", "scrub", "cancel", "/mnt/a")
-    cm.mapping[cancel] = ["ERROR: scrub cancel failed on /mnt/a: not running"]
+    cancel = ("btrfs", "scrub", "cancel", "/mnt/b")
+    cm.mapping[cancel] = ["ERROR: scrub cancel failed on /mnt/b: not running"]
     cm.returncodes[cancel] = 2
     monkeypatch.setattr(statbtrfs, "run_detached", lambda cmd: (0, "scrub started"))
     sleeps = []
@@ -652,11 +742,11 @@ def test_ctrl_c_cancel_that_failed_on_a_filesystem_of_two_mounts_names_its_first
     monkeypatch.setattr(statbtrfs.time, "sleep", sleep)
     assert _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
     out = capsys.readouterr().out
-    assert ("Could not cancel the scrub on /mnt/a: ERROR: scrub cancel failed on /mnt/a: not running."
+    assert ("Could not cancel the scrub on /mnt/a: ERROR: scrub cancel failed on /mnt/b: not running."
             in out.replace(statbtrfs.RESET, ""))
-    assert "See where it stands with `btrfs scrub status /mnt/a`." in out
+    assert "See where it stands with `btrfs scrub status /mnt/b`." in out
     assert "Cancelled scrub" not in out
-    assert ("cmd", ["btrfs", "scrub", "cancel", "/mnt/a"]) in cm.calls
+    assert ("cmd", ["btrfs", "scrub", "cancel", "/mnt/b"]) in cm.calls
 
 
 @pytest.mark.parametrize("reply, said", [
@@ -716,6 +806,64 @@ def test_ctrl_c_at_the_prompt_keeps_scrubs_running(monkeypatch):
     assert code == statbtrfs.EXIT_INTERRUPTED
 
 
+def test_ctrl_c_while_a_start_runs_lists_that_scrub_and_offers_to_cancel_it(monkeypatch, capsys):
+    # The start has a session or group of its own, so the Ctrl-C does not stop the scrub: up to 0.54 it was in no list.
+    prompts = _interactive(monkeypatch, "y")
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c"], polls=50).install(monkeypatch, statbtrfs)
+
+    def start(mount):
+        result = fake.start_scrub(mount)
+        if mount == "/mnt/b":
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(statbtrfs, "start_scrub", start)
+    assert _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
+    out = capsys.readouterr().out
+    assert "Still running (started by this run): /mnt/a, /mnt/b" in out, out
+    assert "Never started: /mnt/c" in out
+    assert prompts == ["Cancel 2 running scrubs started by this run? [y/N] "]
+    assert fake.cancelled == ["/mnt/a", "/mnt/b"]
+
+
+@pytest.mark.parametrize("when", ["before-the-run", "while-it-waited"])
+def test_ctrl_c_while_a_start_finds_a_scrub_of_somebody_elses_does_not_offer_to_cancel_that_one(monkeypatch, capsys, when):
+    # cron scrubs /mnt/d, and the last reading before the start says so (the start would have too: "already running").
+    prompts = _interactive(monkeypatch, "y")
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c", "/mnt/d"], polls={"/mnt/a": 50, "/mnt/b": 2, "/mnt/c": 2, "/mnt/d": 50},
+                     running=["/mnt/d"] if when == "before-the-run" else []).install(monkeypatch, statbtrfs)
+
+    def start(mount):
+        result = fake.start_scrub(mount)
+        if mount == "/mnt/c" and when == "while-it-waited":
+            fake._run("/mnt/d")
+        if mount == "/mnt/d":
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(statbtrfs, "start_scrub", start)
+    limit = "4" if when == "before-the-run" else "3"  # 3: /mnt/d waits, and starts once /mnt/b and /mnt/c have ended
+    assert _run(monkeypatch, ["-s", "-m", limit, "--scrub_command_lockout", "0", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
+    out = capsys.readouterr().out.split("Interrupted.")[1]
+    ours = ["/mnt/a", "/mnt/b", "/mnt/c"] if when == "before-the-run" else ["/mnt/a"]
+    assert "Still running (started by this run): {}\n".format(", ".join(ours)) in out, out
+    assert "Still running (started elsewhere): /mnt/d\n" in out, out
+    assert len(prompts) == 1
+    assert fake.cancelled == ours
+
+
+def test_ctrl_c_lists_no_scrub_as_started_by_this_run_that_did_not_start(monkeypatch, capsys):
+    # Interrupted at the first sleep, before any poll: what is listed is what this run recorded at its starts.
+    fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c"], polls=50, running=["/mnt/c"], interrupt_on_sleep=1,
+                     start_results={"/mnt/b": ("failed", "ERROR: no")})
+    fake.install(monkeypatch, statbtrfs)
+    assert _run(monkeypatch, ["-s", "-m", "3", "-i", "1"]) == statbtrfs.EXIT_INTERRUPTED
+    out = capsys.readouterr().out
+    assert "Still running (started by this run): /mnt/a\n" in out, out
+    assert "/mnt/b" not in out.split("Interrupted.")[1]
+    assert "started elsewhere" not in out  # /mnt/c was never read as running before the Ctrl-C
+
+
 def test_describe_scrub():
     assert statbtrfs.describe_scrub(None) == "status unknown"
     assert statbtrfs.describe_scrub(statbtrfs.parse_scrub_status(SCRUB_NEVER)) == "Never"
@@ -726,7 +874,7 @@ def test_scrub_without_stats_yet_still_counts_as_running(monkeypatch, capsys):
     fake = FakeBtrfs(["/mnt/a"], polls=4, stats_delay=3).install(monkeypatch, statbtrfs)
     code = _run(monkeypatch, ["-s", "--scrub_command_lockout", "0", "-i", "1"])
     out = capsys.readouterr().out
-    assert fake.status_polls == 5  # 3 without stats + 1 running + 1 finished
+    assert fake.status_polls == 6  # 1 before the start + 3 without stats + 1 running + 1 finished
     assert "/mnt/a: finished, OK" in out
     assert code == statbtrfs.EXIT_OK
 

@@ -2,8 +2,8 @@ import pytest
 
 import statbtrfs
 from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SUBVOL_SHOWS, CommandMap, install_command_map,
-                   install_mounts, make_show, make_stats, uuid_for)
-from test_second_read import REFUSED, SHOW_ABORT_REAL
+                   install_mounts, make_show, make_stats, reply, uuid_for)
+from test_second_read import KILLED, REFUSED, SHOW_ABORT_REAL
 
 
 def _show_map(monkeypatch, shows):
@@ -50,6 +50,33 @@ def test_select_filesystems_matches_any_mountpoint():
     assert statbtrfs.select_filesystems(filesystems, ["nothing"]) == []
 
 
+@pytest.mark.parametrize("patterns, selected", [
+    (["/"], ["/"]),  # up to 0.54 each of them: `-s /` scrubbed every pool
+    (["/mnt/pool1"], ["/mnt/pool1"]),
+    (["/mnt/pool1/"], ["/mnt/pool1"]),  # as completion writes it; up to 0.54 none
+    (["/home"], ["/"]),  # another mount of the same filesystem
+    (["/mnt/pool10", "old"], ["/mnt/pool10", "/srv/mnt/pool1-old"]),
+    # any other is found anywhere in a mount point, as before
+    (["pool1"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["ool1?"], ["/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["/mnt/*"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["/mnt/pool"], ["/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    (["/srv/mnt/pool1"], ["/srv/mnt/pool1-old"]),  # not mounted: the beginning of a neighbour's name
+    (["/srv/mnt/pool1/"], []),  # with the slash it is not
+    (["*"], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+    ([""], ["/", "/mnt/pool1", "/mnt/pool10", "/srv/mnt/pool1-old"]),
+], ids=" ".join)
+def test_a_pattern_that_is_a_mount_point_selects_its_filesystem_alone(patterns, selected):
+    filesystems = [{"uuid": None, "mounts": mounts} for mounts in
+                   (["/", "/home"], ["/mnt/pool1"], ["/mnt/pool10"], ["/srv/mnt/pool1-old"])]
+    assert [fs["mounts"][0] for fs in statbtrfs.select_filesystems(filesystems, patterns)] == selected
+
+
+def test_a_root_that_is_not_btrfs_is_a_part_of_every_name():
+    filesystems = [{"uuid": None, "mounts": [mount]} for mount in ("/mnt/pool1", "/mnt/pool2")]
+    assert statbtrfs.select_filesystems(filesystems, ["/"]) == filesystems  # as before
+
+
 # --- a show reply with no filesystem in it at discovery is read again once (0.51) -----------------------------------
 # On EL7, btrfs-progs 4.9.1 aborts in some `btrfs filesystem show` while devices are added and removed with no pause
 # between; 0.49 and 0.50 then made that mount a filesystem of its own (two rows, two scrubs of one filesystem).
@@ -64,10 +91,10 @@ class Replies(CommandMap):
     def _lookup(self, command):
         key = self._norm(command)
         if key not in self.mapping:
-            return list(self.default)
+            return reply(self.default)
         n = self.asked[key] = self.asked.get(key, 0) + 1
         replies = self.mapping[key]
-        return list(replies[min(n, len(replies)) - 1])
+        return reply(replies[min(n, len(replies)) - 1])
 
     def show_batches(self):
         return [[command[-1] for command in commands] for kind, commands in self.calls
@@ -94,11 +121,11 @@ def test_a_discovery_with_every_filesystem_in_its_replies_is_one_batch(monkeypat
 
 @pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
 def test_a_show_abort_at_discovery_is_read_again_and_its_mount_grouped(monkeypatch, sudo):
-    # glibc's abort line is btrfs's own: read again as root and behind the per-command sudo fallback alike, the two
-    # aborts in one batch.
+    # An abort is btrfs's own, with glibc's lines in the reply or, on an EL7 terminal, none: read again as root and behind
+    # the per-command sudo fallback alike, the two aborts in one batch.
     shows = {m: [s] for m, s in SUBVOL_SHOWS.items()}
     shows["/home"] = [SHOW_ABORT_REAL, SUBVOL_SHOWS["/home"]]
-    shows["/mnt/pool"] = [SHOW_ABORT_REAL, SUBVOL_SHOWS["/mnt/pool"]]
+    shows["/mnt/pool"] = [KILLED, SUBVOL_SHOWS["/mnt/pool"]]
     assert _discover(monkeypatch, shows, sudo) == (GROUPED, [ALL, ["/home", "/mnt/pool"]])
 
 
@@ -114,10 +141,10 @@ def test_run_as_root_any_show_reply_with_no_filesystem_at_discovery_is_read_agai
 @pytest.mark.parametrize("reply", [[], REFUSED, ["ERROR: not a btrfs filesystem: /home", ""]],
                          ids=["empty", "refused", "btrfs-error"])
 def test_behind_sudo_a_show_reply_of_sudos_at_discovery_is_not_asked_again(monkeypatch, reply):
-    # Neither the filesystem nor glibc's abort line: an empty reply and sudo's refusal can't be told apart, and each
-    # refusal can count as a failed login; btrfs's own "ERROR:" line is btrfs's, but the rule does not match btrfs's
-    # error texts. One batch, and the mount on its own, as in 0.50 (for a refused or ERROR reply the poll then says "Could
-    # not fetch complete info" for it).
+    # No filesystem, and btrfs was not killed: such a reply can be sudo's refusal, and each refusal can count as a failed
+    # login; btrfs's own "ERROR:" line is btrfs's, but the rule does not match btrfs's error texts. One batch, and the
+    # mount on its own, as in 0.50 (for a refused or ERROR reply the poll then says "Could not fetch complete info" for
+    # it).
     shows = {m: [s] for m, s in SUBVOL_SHOWS.items()}
     shows["/home"] = [reply, SUBVOL_SHOWS["/home"]]
     by_uuid, batches = _discover(monkeypatch, shows, sudo=True)
@@ -140,10 +167,11 @@ def _main(monkeypatch, capsys, argv, shows, scrubs):
     mapping.update({("btrfs", "device", "stats", m): [make_stats("/dev/sda")] for m in ("/mnt/a", "/mnt/b", "/mnt/c")})
     install_command_map(monkeypatch, Replies(mapping), statbtrfs)
     rows, started, clock = [], [], [1_000_000.0]
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs, "start_scrub", lambda mount: started.append(mount) or ("started", ""))
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(statbtrfs.time, "time", lambda: clock[0])
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never", *argv])
     code = statbtrfs.main()
     return code, rows, started, capsys.readouterr().out.splitlines()

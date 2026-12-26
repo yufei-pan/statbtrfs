@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+
 import pytest
 
 import statbtrfs
@@ -47,7 +51,7 @@ def test_main_status_prints_table_once(monkeypatch, capsys):
         {"/mnt/a": (SHOW_SINGLE, STATS_ZERO, SCRUB_FINISHED_OK)},
     )
     install_command_map(monkeypatch, cm, statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     sleeps = []
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: sleeps.append(s))
@@ -66,7 +70,7 @@ def test_main_pattern_filters_mounts(monkeypatch, capsys):
         },
     )
     install_command_map(monkeypatch, cm, statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: f"ROWS={len(rows)}")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: f"ROWS={len(rows)}")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "data"])
     statbtrfs.main()
     assert "ROWS=1" in capsys.readouterr().out
@@ -81,7 +85,7 @@ def test_main_table_shows_errors_from_every_device(monkeypatch, capsys):
     install_command_map(monkeypatch, cm, statbtrfs)
     captured = {}
 
-    def fake_table(rows, header=None):
+    def fake_table(rows, header=None, **k):
         captured["rows"], captured["header"] = rows, header
         return "TABLE"
 
@@ -106,7 +110,7 @@ def test_main_table_flags_degraded_filesystem(monkeypatch, capsys):
     install_command_map(monkeypatch, cm, statbtrfs)
     captured = {}
 
-    def fake_table(rows, header=None):
+    def fake_table(rows, header=None, **k):
         captured["rows"], captured["header"] = rows, header
         return "TABLE"
 
@@ -130,7 +134,7 @@ def test_main_lists_each_filesystem_once(monkeypatch):
     install_command_map(monkeypatch, _subvol_status_map(monkeypatch), statbtrfs)
     captured = {}
 
-    def fake_table(rows, header=None):
+    def fake_table(rows, header=None, **k):
         captured["rows"], captured["header"] = rows, header
         return "TABLE"
 
@@ -150,8 +154,9 @@ def test_main_scrub_starts_once_per_filesystem(monkeypatch):
     monkeypatch.setattr(statbtrfs, "start_scrub", lambda mount: starts.append(mount) or ("started", ""))
     clock = {"now": 1_000_000.0}
     monkeypatch.setattr(statbtrfs.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: clock["now"])
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "-s", "--scrub_command_lockout", "0", "-i", "1"])
     statbtrfs.main()
     assert starts == ["/", "/mnt/pool"]
@@ -159,7 +164,7 @@ def test_main_scrub_starts_once_per_filesystem(monkeypatch):
 
 def test_main_polls_every_filesystem_in_one_batch(monkeypatch):
     cm = install_command_map(monkeypatch, _subvol_status_map(monkeypatch), statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     statbtrfs.main()
     assert [c[0] for c in cm.calls] == ["cmds", "cmds"]  # discovery, then one status poll
@@ -172,7 +177,7 @@ def test_main_polls_every_filesystem_in_one_batch(monkeypatch):
 
 def test_main_exclude_recent_checks_all_filesystems_in_one_batch(monkeypatch):
     cm = install_command_map(monkeypatch, _subvol_status_map(monkeypatch), statbtrfs)
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "-d", "7"])
     statbtrfs.main()
     assert all(c[0] == "cmds" for c in cm.calls)
@@ -207,7 +212,8 @@ def test_main_exclude_recent_prints_skip(monkeypatch, capsys):
     assert "nothing to do" in out
 
 
-_real_btrfs_not_found = getattr(statbtrfs, "btrfs_not_found", None)  # conftest replaces it for the other tests
+_real_btrfs_not_found = getattr(statbtrfs, "btrfs_not_found", None)  # conftest replaces both for the other tests
+_real_sbin_path = statbtrfs.SBIN_PATH
 
 
 def _only_path(monkeypatch, tmp_path, with_btrfs):
@@ -242,6 +248,54 @@ def test_main_empty_btrfs_output_with_btrfs_present_keeps_the_fetch_note(monkeyp
     assert "Could not fetch complete info for /mnt/a" in out
 
 
+def test_btrfs_in_an_sbin_folder_is_found_under_crons_path(monkeypatch, capsys, tmp_path):
+    # EL7's btrfs is /usr/sbin/btrfs, and cron's PATH is /usr/bin:/bin: up to 0.54 "btrfs not found on PATH", exit 2, every
+    # night. Real commands through the real multiCMD; a btrfs on PATH, where there is one, comes first.
+    monkeypatch.setattr(statbtrfs, "btrfs_not_found", _real_btrfs_not_found, raising=False)
+    install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_SINGLE)
+    reply = tmp_path / "reply"
+    reply.mkdir()
+    for name, lines in (("show", SHOW_SINGLE), ("stats", STATS_ZERO), ("status", SCRUB_FINISHED_OK)):
+        (reply / name).write_text("\n".join(lines) + "\n")
+    for folder in ("sbin", "bin"):
+        (tmp_path / folder).mkdir()
+        btrfs = tmp_path / folder / "btrfs"
+        btrfs.write_text(f"#!/bin/sh\necho {folder} >> {tmp_path}/ran\nexec /bin/cat {reply}/$2\n")
+        btrfs.chmod(0o755)
+    monkeypatch.setattr(statbtrfs, "SBIN_PATH", str(tmp_path / "sbin"), raising=False)
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never"])
+    for path, runs in ((tmp_path / "empty", "sbin"), (tmp_path / "bin", "bin")):
+        monkeypatch.setenv("PATH", str(path))
+        (tmp_path / "ran").write_text("")
+        code = statbtrfs.main()
+        out = capsys.readouterr().out
+        assert code == statbtrfs.EXIT_OK and "/dev/sda1" in out, out
+        assert set((tmp_path / "ran").read_text().split()) == {runs}
+    assert "/usr/sbin" in _real_sbin_path.split(":")
+
+
+@pytest.mark.parametrize("where, said", [(None, " (no btrfs on PATH or in /usr/sbin: install btrfs-progs)"), ("bin", ""),
+                                         ("sbin", "")], ids=["nowhere", "on-path", "in-sbin"])
+def test_behind_sudo_a_failed_read_names_a_missing_btrfs(monkeypatch, capsys, tmp_path, where, said):
+    # sudo with a NOPASSWD rule for btrfs says "a password is required" where it finds no btrfs; the same words where
+    # btrfs is there are a refusal, and nothing is said of btrfs.
+    for name in ("bin", "sbin"):
+        (tmp_path / name).mkdir()
+        if name == where:
+            (tmp_path / name / "btrfs").write_text("#!/bin/sh\nexit 0\n")
+            (tmp_path / name / "btrfs").chmod(0o755)
+    _only_path(monkeypatch, tmp_path / "bin", with_btrfs=False)
+    monkeypatch.setattr(statbtrfs, "SBIN_PATH", str(tmp_path / "sbin"), raising=False)
+    monkeypatch.setattr(statbtrfs, "acquire_root", lambda argv: None)
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", True)
+    install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_SINGLE)
+    install_command_map(monkeypatch, CommandMap(default=["sudo: a password is required"]), statbtrfs)
+    monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never"])
+    assert statbtrfs.main() == statbtrfs.EXIT_FAILURE
+    assert (f"Could not fetch complete info for /mnt/a: sudo: a password is required{said}. Skipping..."
+            in capsys.readouterr().out.splitlines())
+
+
 def test_ctrl_c_outside_scrub_and_watch_exits_130_quietly(monkeypatch, capsys):
     # e.g. while `btrfs filesystem show` hangs on a dead mount.
     install_mounts(monkeypatch, statbtrfs, MOUNT_LINES_SINGLE)
@@ -253,3 +307,29 @@ def test_ctrl_c_outside_scrub_and_watch_exits_130_quietly(monkeypatch, capsys):
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     assert statbtrfs.main() == statbtrfs.EXIT_INTERRUPTED == 130
     assert "Traceback" not in capsys.readouterr().err
+
+
+_SCRUB_ONE_MOUNT = """
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+import statbtrfs
+statbtrfs.read_proc_mounts = lambda: ["/dev/sdx /nonexistent/a btrfs rw 0 0"]
+statbtrfs.read_mountinfo = lambda path=None: []
+statbtrfs._is_root = lambda: True
+sys.exit(statbtrfs.main())
+"""
+
+
+def test_a_parent_that_ignores_sigchld_hides_no_failed_command(tmp_path):
+    # It is ignored through exec too, and the kernel then drops a command's exit status: without main()'s first line every
+    # btrfs command counts as one that worked, and -s says "Started scrub" of one that btrfs refused.
+    (tmp_path / "btrfs").write_text("#!/bin/sh\necho 'ERROR: refused' >&2\nexit 1\n")
+    (tmp_path / "btrfs").chmod(0o755)
+    env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    ignore = "import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])"
+    done = subprocess.run([sys.executable, "-c", ignore, sys.executable, "-c", _SCRUB_ONE_MOUNT,
+                           os.path.dirname(os.path.abspath(statbtrfs.__file__)),
+                           "-s", "-i", "0", "--scrub-command-lockout", "0", "--color", "never"],
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+    assert "Could not start scrub on /nonexistent/a: ERROR: refused\n" in done.stdout, done.stdout + done.stderr
+    assert "Started" not in done.stdout and done.returncode == statbtrfs.EXIT_FAILURE

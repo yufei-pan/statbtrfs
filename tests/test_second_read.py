@@ -1,11 +1,11 @@
 """The second read (0.49): poll_filesystems() polls again, once, every filesystem whose reading says a device is
 missing, whose `btrfs filesystem show` reply has no filesystem in it (0.50; behind the per-command sudo fallback only
-one that holds glibc's abort line), or whose device stats reply btrfs answered with anything but counters, in one batch
-for all of them, and the second reading counts. Behind the fallback a show reply with neither the filesystem nor that
-line (sudo's refusal) asks for nothing, and nothing beside it does either (0.51). Every mode reads through it: the
-table, -d (at the start and at the end of -s and -w), and each poll of -s and -w, the last one among them. It waits
-KERNEL_SETTLE_SECONDS first only where EL7's count (num_devices less the kernel's list) says more is missing than
-`btrfs filesystem show` does.
+one of a btrfs that was killed, as its exit status says), or whose device stats reply btrfs answered with anything but
+counters, in one batch for all of them, and the second reading counts. Behind the fallback a show reply with no
+filesystem of a btrfs that was not killed (sudo's refusal) asks for nothing, and nothing beside it does either (0.51).
+Every mode reads through it: the table, -d (at the start and at the end of -s and -w), and each poll of -s and -w, the
+last one among them. It waits KERNEL_SETTLE_SECONDS first only where EL7's count (num_devices less the kernel's list)
+says more is missing than `btrfs filesystem show` does.
 
 Real, from runs on 2026-11-29 (kernel 6.1 with btrfs-progs 6.2; EL7, kernel 3.10.0-1160.119.1 with btrfs-progs 4.9.1),
 each a moment while a device was added, removed or replaced on a healthy filesystem: show's MISSING as a device is
@@ -15,13 +15,24 @@ stats` (EL7, the glibc lines cut after the backtrace) and in `filesystem show` (
 out). Made up from them: EL7's count above its list (the kernel's answer as measured at a replace start: 3 counted, 2
 listed), the replies of the second read (the healthy filesystem's), the filesystem's label, and the backtrace and memory
 map of STATS_ABORT_REAL (the show abort's, under a device stats abort line as logged)."""
+import signal
 import types
 
 import pytest
 
 import statbtrfs
 from fakes import (SCRUB_FAILED_LOCKED, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SCRUB_TIME_BASIC,
-                   install_mounts, uuid_for)
+                   install_mounts, reply, uuid_for)
+
+
+def _killed(*lines, by=signal.SIGABRT):
+    """The reply of a command that this signal killed, with what it printed before."""
+    return statbtrfs.Reply(lines, int(by))
+
+
+# btrfs-progs 4.9.1 aborted behind the per-command sudo fallback on an EL7 terminal: glibc writes its lines to the
+# terminal, not into the reply (measured on a pty: an empty reply, the dump on the terminal).
+KILLED = _killed()
 
 
 def _counters(*devices):
@@ -58,13 +69,14 @@ STATS_EMPTY_NAME = _counters("/dev/loop0", "/dev/loop1") + ["ERROR: device stats
 # 6.1, a replace's start: btrfs-progs 6.2 stops at the first query that fails, the target's, so no counter at all.
 STATS_STOPPED_AT_THE_TARGET = ["ERROR: device stats ioctl failed on /dev/loop2: No such device"]
 # EL7, btrfs-progs 4.9.1 under back-to-back device adds: it printed the counters, then glibc aborted it (exit -6).
-STATS_ABORTED = _counters("/dev/loop0", "/dev/loop1", "/dev/loop2") + [
+STATS_ABORTED = _killed(
+    *_counters("/dev/loop0", "/dev/loop1", "/dev/loop2"),
     "*** Error in `btrfs': free(): invalid next size (normal): 0x000000000169a090 ***",
     "======= Backtrace: =========",
     "/lib64/libc.so.6(+0x81329)[0x7f022a87c329]",
     "btrfs[0x41690e]",
     "btrfs(main+0x82)[0x411ba2]",
-]
+)
 # EL7, a replace's start or a device add: the kernel counts the new device before it lists it.
 EL7_COUNT_MOMENT = (1, ["loop0", "loop1"], False)
 
@@ -101,10 +113,10 @@ btrfs[0x415913]
 btrfs(main+0x82)[0x411ba2]
 /lib64/libc.so.6(__libc_start_main+0xf5)[0x7faad9726555]
 btrfs[0x411ca8]"""
-STATS_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000760080 ***\n"
-                    f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
-SHOW_ABORT_REAL = ("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000001a9f290 ***\n"
-                   f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines()
+STATS_ABORT_REAL = _killed(*("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000760080 ***\n"
+                             f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines())
+SHOW_ABORT_REAL = _killed(*("*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000001a9f290 ***\n"
+                            f"{_BACKTRACE}\n{_MEMORY_MAP_HEAD}\n{_MEMORY_MAP_TAIL}").splitlines())
 
 MOMENTS = {  # (show, stats, kernel) of the moment, and whether the second read waits first
     "el7-count-above-its-list": ((HEALTHY_SHOW, HEALTHY_STATS, EL7_COUNT_MOMENT), True),
@@ -120,12 +132,13 @@ MOMENTS = {  # (show, stats, kernel) of the moment, and whether the second read 
 CLOCK_START = statbtrfs.parse_scrub_time_to_epoch(SCRUB_TIME_BASIC) + 24 * 3600
 
 
-def _run(monkeypatch, capsys, polls, argv=()):
+def _run(monkeypatch, capsys, polls, argv=(), record=None):
     """Run statbtrfs (main()) with polls {mount: [(show, stats, kernel) or (show, stats, kernel, scrub), ...]}: a
     filesystem's first read, second read and so on (a read: a batch of commands with its `device stats` in it, and the
     kernel asked after it); the last repeats, and the scrub status is SCRUB_FINISHED_OK unless given. A command outside a
-    read (the discovery's show, -d's scrub status) gets the reply of the read to come. Returns a namespace: code, rows,
-    out (the output's lines), batches (the mounts each read held), events ("read" and "wait" in order), waits."""
+    read (the discovery's show, the scrub status that -d and -s ask for first) gets the reply of the read to come, or, for
+    the scrub status of a mount in record ({mount: reply}), that one. Returns a namespace: code, rows, out (the output's
+    lines), batches (the mounts each read held), events ("read" and "wait" in order), waits."""
     mounts = sorted(polls)
     install_mounts(monkeypatch, statbtrfs, [f"/dev/sd{chr(97 + n)} {mount} btrfs rw 0 0" for n, mount in
                                             enumerate(mounts)])
@@ -147,7 +160,9 @@ def _run(monkeypatch, capsys, polls, argv=()):
         for command in commands:
             mount = command[-1]
             show, stats, _kernel, scrub = poll(mount, reads[mount] - 1 if mount in batch else reads[mount])
-            replies.append(list({"show": show, "stats": stats, "status": scrub}[command[2]]))
+            if mount not in batch:
+                scrub = (record or {}).get(mount, scrub)
+            replies.append(reply({"show": show, "stats": stats, "status": scrub}[command[2]]))
         return replies
 
     def sleep(seconds):
@@ -160,8 +175,9 @@ def _run(monkeypatch, capsys, polls, argv=()):
     monkeypatch.setattr(statbtrfs, "start_scrub", lambda mount: ("started", ""))
     monkeypatch.setattr(statbtrfs.time, "sleep", sleep)
     monkeypatch.setattr(statbtrfs.time, "time", lambda: run.clock[0])
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: run.clock[0])
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",
-                        lambda rows, header=None: run.rows.extend(rows) or "TABLE")
+                        lambda rows, header=None, **k: run.rows.extend(rows) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never", *argv])
     run.code = statbtrfs.main()
     run.out = capsys.readouterr().out.splitlines()
@@ -200,9 +216,10 @@ def test_dash_d_settles_a_moment_at_its_start(monkeypatch, capsys, moment):
 def test_dash_d_settles_a_moment_at_the_end_of_dash_s_and_dash_w(monkeypatch, capsys, moment, mode):
     # /mnt/b is skipped (scrubbed a day ago) and checked at the start and again at the end, where the moment lands.
     # /mnt/a is scrubbed (-s) or followed (-w) meanwhile.
-    polls = {"/mnt/a": [HEALTHY + (SCRUB_NEVER,), HEALTHY + (SCRUB_RUNNING,), HEALTHY],
+    polls = {"/mnt/a": [HEALTHY + (SCRUB_RUNNING,), HEALTHY],
              "/mnt/b": [_on(HEALTHY, 2), _on(MOMENTS[moment][0], 2), _on(HEALTHY, 2)]}
-    run = _run(monkeypatch, capsys, polls, [mode, "-d", "7", "-i", "1", "--scrub-command-lockout", "0"])
+    run = _run(monkeypatch, capsys, polls, [mode, "-d", "7", "-i", "1", "--scrub-command-lockout", "0"],
+               record={"/mnt/a": SCRUB_NEVER})
     assert run.code == statbtrfs.EXIT_OK, run.out
     assert _clean(run), run.out
     assert run.batches[-2:] == [["/mnt/b"], ["/mnt/b"]]  # the end's check, and its second read
@@ -233,7 +250,7 @@ def test_the_last_poll_of_dash_s_and_dash_w_settles_a_moment(monkeypatch, capsys
     # sets the exit code.
     first, _ = MOMENTS[moment]
     run = _run(monkeypatch, capsys, {"/mnt/a": [HEALTHY + (SCRUB_RUNNING,), first, HEALTHY]},
-               [mode, "-i", "1", "--scrub-command-lockout", "0"])
+               [mode, "-i", "1", "--scrub-command-lockout", "0"], record={"/mnt/a": SCRUB_NEVER})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 3), run.out
     assert _clean(run), run.out
     assert "missing" not in run.rows[-1][1]
@@ -242,7 +259,7 @@ def test_the_last_poll_of_dash_s_and_dash_w_settles_a_moment(monkeypatch, capsys
 def _on(entry, n):
     """entry (show, stats, kernel[, scrub]) with show's uuid made uuid_for(n): another filesystem."""
     show = [f"Label: 'test'  uuid: {uuid_for(n)}" if line.startswith("Label:") else line for line in entry[0]]
-    return (show,) + tuple(entry[1:])
+    return (statbtrfs.Reply(show, getattr(entry[0], "killed", 0)),) + tuple(entry[1:])
 
 
 # --- what the second read costs ------------------------------------------------------------------------------------
@@ -312,14 +329,14 @@ def _behind_sudo(monkeypatch):
 
 
 # EL7, btrfs-progs 4.9.1 aborted before it printed a counter (glibc's lines cut after the backtrace).
-STATS_ABORTED_EARLY = [
+STATS_ABORTED_EARLY = _killed(
     "*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000caa080 ***",
     "======= Backtrace: =========",
     "/lib64/libc.so.6(+0x7f474)[0x7f45608e5474]",
     "/lib64/libc.so.6(+0x8156b)[0x7f45608e756b]",
     "/lib64/libc.so.6(closedir+0xd)[0x7f4560926f7d]",
     "btrfs(get_fs_info+0x268)[0x4671c8]",
-]
+)
 
 REFUSED = ["sudo: a password is required"]
 
@@ -338,25 +355,64 @@ def test_behind_sudo_a_reply_with_no_line_of_btrfs_is_not_asked_again(monkeypatc
 
 
 def test_behind_sudo_a_4_9_1_abort_before_a_counter_is_read_again(monkeypatch, capsys):
-    # The abort's glibc line is btrfs's own (sudo never writes it): read again as it is as root (EL7 under
-    # back-to-back device adds: 138 of 223 device stats aborts had no counter before them).
+    # The abort is btrfs's own (sudo's refusal exits 1): read again as it is as root (EL7 under back-to-back device
+    # adds: 138 of 223 device stats aborts had no counter before them).
     _behind_sudo(monkeypatch)
     run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, STATS_ABORTED_EARLY, OPEN), HEALTHY]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
     assert _clean(run), run.out
 
 
-def test_behind_sudo_an_abort_that_stays_is_counted_after_one_more_read(monkeypatch, capsys):
+# What a killed btrfs leaves where nothing in the reply says so: an EL7 terminal (glibc's lines go there), a crash, the
+# kernel's OOM killer. "stats-after-one-device" lacks a device's counters, and its lines alone read as whole.
+CUT = {
+    "show": (KILLED, HEALTHY_STATS),
+    "stats-before-a-counter": (HEALTHY_SHOW, KILLED),
+    "stats-after-one-device": (HEALTHY_SHOW, _killed(*_counters("/dev/loop0"))),
+    "stats-by-a-crash": (HEALTHY_SHOW, _killed(*_counters("/dev/loop0"), by=signal.SIGSEGV)),
+    "stats-by-sigkill": (HEALTHY_SHOW, _killed(by=signal.SIGKILL)),
+    "both": (KILLED, KILLED),
+}
+
+
+@pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
+@pytest.mark.parametrize("cut", sorted(CUT))
+def test_a_reply_of_a_killed_btrfs_is_read_again_whatever_it_holds(monkeypatch, capsys, cut, sudo):
+    # Up to 0.54, behind sudo an empty one was a failed read (exit 2), and one cut after a device's counters read as
+    # whole, as root too (where the kernel can't be asked and the commands run).
+    if sudo:
+        _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [CUT[cut] + (OPEN,), HEALTHY]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
+    assert _clean(run), run.out
+
+
+@pytest.mark.parametrize("stats, said, counters", [
+    (STATS_ABORTED_EARLY, "*** Error in `btrfs': corrupted size vs. prev_size: 0x0000000000caa080 ***", "N/A"),
+    (KILLED, "btrfs was killed by signal 6", "N/A"),
+    (_killed(*_counters("/dev/loop0"), by=signal.SIGSEGV), "btrfs was killed by signal 11", "0"),
+], ids=["glibcs-line", "empty", "after-one-device"])
+def test_behind_sudo_an_abort_that_stays_is_a_failed_read_after_one_more_read(monkeypatch, capsys, stats, said, counters):
+    # The counters printed before it are shown, as those beside a query that failed are, and they are not the whole.
     _behind_sudo(monkeypatch)
-    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, STATS_ABORTED_EARLY, OPEN)]})
-    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(HEALTHY_SHOW, stats, OPEN)]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2), run.out
+    assert f"Could not read the device stats of /mnt/a: {said}." in run.out, run.out
+    assert run.rows[0][3:8] == [counters] * 5
+
+
+def test_behind_sudo_a_show_that_is_killed_twice_says_so(monkeypatch, capsys):
+    _behind_sudo(monkeypatch)
+    run = _run(monkeypatch, capsys, {"/mnt/a": [(KILLED, HEALTHY_STATS, OPEN)]})
+    assert (run.code, len(run.batches)) == (statbtrfs.EXIT_FAILURE, 2), run.out
+    assert "Could not fetch complete info for /mnt/a: btrfs was killed by signal 6. Skipping..." in run.out, run.out
 
 
 @pytest.mark.parametrize("moment", ["6.1-stats-stopped-at-a-replace-target", "el7-btrfs-progs-aborted",
                                     "el7-btrfs-progs-show-aborted"])
 def test_behind_sudo_a_moment_btrfs_answered_is_read_again(monkeypatch, capsys, moment):
-    # A `filesystem show` abort too: glibc's abort line is btrfs's own, as in a device stats reply (EL7 with no
-    # terminal), and the device stats reply beside it is btrfs's.
+    # A `filesystem show` abort too (EL7 with no terminal: glibc's lines in the reply), and the device stats reply beside
+    # it is btrfs's.
     _behind_sudo(monkeypatch)
     run = _run(monkeypatch, capsys, {"/mnt/a": [MOMENTS[moment][0], HEALTHY]})
     assert (run.code, len(run.batches)) == (statbtrfs.EXIT_OK, 2), run.out
@@ -366,11 +422,9 @@ def test_behind_sudo_a_moment_btrfs_answered_is_read_again(monkeypatch, capsys, 
 @pytest.mark.parametrize("show", [REFUSED, []], ids=["refused", "empty"])
 def test_behind_sudo_a_show_reply_with_no_filesystem_and_no_line_of_btrfs_is_not_asked_again(monkeypatch, capsys,
                                                                                                show):
-    # Two replies with no line of btrfs's: sudo's refusal (a rule that allows `device stats` and not `filesystem show`),
-    # where asking again can count another failed login; and a 4.9.1 abort on a terminal, where glibc writes its lines
-    # to the terminal, not into the reply (measured on EL7 on a pty: an empty reply, the dump on the terminal), so the
-    # reply is empty: not asked again either, as in 0.49, though sudo let that command run, so asking again would count
-    # no failed login there.
+    # Two replies with no line of btrfs's, of a command that was not killed: sudo's refusal (a rule that allows `device
+    # stats` and not `filesystem show`), where asking again can count another failed login; and an empty one, which
+    # nothing tells from it.
     # The device stats here are counters and the kernel's count is level, so only the show reply could ask; where the
     # device stats or the kernel ask, see the next test.
     _behind_sudo(monkeypatch)
@@ -379,7 +433,7 @@ def test_behind_sudo_a_show_reply_with_no_filesystem_and_no_line_of_btrfs_is_not
     assert [line for line in run.out if line.startswith("Could not fetch complete info for /mnt/a")], run.out
 
 
-# Behind the fallback, `filesystem show` replies with neither the filesystem nor glibc's abort line, where `device
+# Behind the fallback, `filesystem show` replies with no filesystem, of a command that was not killed, where `device
 # stats` is let through (a sudoers rule that lists btrfs's subcommands and leaves show out): sudo's refusals, an empty
 # reply (as above), and btrfs's own error line, which is btrfs's but not a shape the rule matches (it does not match
 # btrfs's error texts).
@@ -389,8 +443,8 @@ NOT_BTRFS_SHOWS = {
     "empty": [],
     "btrfs-error": ["ERROR: getting device info for /mnt/a failed: Operation not permitted", ""],
 }
-# What else asks for a second read: the device stats' own lines (a failed query's, glibc's abort line, after counters or
-# before any) and the kernel (EL7's count above its list, which a degraded mount shows at every read; 6.1's flags).
+# What else asks for a second read: the device stats (a failed query's own line; an abort, after counters or before any)
+# and the kernel (EL7's count above its list, which a degraded mount shows at every read; 6.1's flags).
 OTHER_ASKS = {
     "stats-no-such-device": (STATS_REMOVE_MOMENT, OPEN),
     "stats-stopped-at-a-replace-target": (STATS_STOPPED_AT_THE_TARGET, OPEN),

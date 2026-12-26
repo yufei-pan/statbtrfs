@@ -1,7 +1,9 @@
 import errno
 import io
 import os
+import re
 import sys
+from datetime import datetime
 
 import statbtrfs
 
@@ -331,6 +333,11 @@ SUBVOL_SHOWS = {
 }
 
 
+def reply(lines):
+    """lines as execute_commands gives them: a Reply, killed where lines are one of a killed command."""
+    return statbtrfs.Reply(lines, getattr(lines, "killed", 0))
+
+
 class CommandMap:
     """Stub for execute_command / execute_commands, and the scrub cancel: its reply by the same lookup, and its exit
     code from ``returncodes`` ({command: exit code}, 0 for any other)."""
@@ -350,9 +357,7 @@ class CommandMap:
 
     def _lookup(self, command):
         key = self._norm(command)
-        if key in self.mapping:
-            return list(self.mapping[key])
-        return list(self.default)
+        return reply(self.mapping.get(key, self.default))
 
     def execute_command(self, command):
         self.calls.append(("cmd", list(command)))
@@ -388,6 +393,9 @@ def install_command_map(monkeypatch, command_map, module):
     monkeypatch.setattr(module, "execute_commands", command_map.execute_commands)
     monkeypatch.setattr(module, "_run_scrub_cancel", command_map.run_scrub_cancel)
     return command_map
+
+
+_SCRUB_DATE_RX = re.compile(r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}")
 
 
 class FakeBtrfs:
@@ -427,6 +435,7 @@ class FakeBtrfs:
         self.old_progs = old_progs
         self.replies = {m: list(r) for m, r in (replies or {}).items()}
         self.cancel_results = dict(cancel_results or {})
+        self.dates = {}      # when the scrub in btrfs's record started, for one that start_scrub() started
 
     def _run(self, mount):
         self.state[mount] = "running"
@@ -441,6 +450,7 @@ class FakeBtrfs:
             return "running", "ERROR: Scrub is already running."
         self._run(mount)
         self.no_stats_yet[mount] = self.stats_delay
+        self.dates[mount] = datetime.fromtimestamp(self.clock).strftime("%a %b %d %H:%M:%S %Y")
         return "started", f"scrub started on {mount}"
 
     def run_scrub_cancel(self, mount):
@@ -454,7 +464,7 @@ class FakeBtrfs:
         return self.execute_commands([command])[0]
 
     def execute_commands(self, commands):
-        out = [self._answer(c) for c in commands]
+        out = [reply(self._answer(c)) for c in commands]
         if any(c[:3] == ["btrfs", "scrub", "status"] for c in commands):
             self.status_polls += 1
             for m in [m for m, s in self.state.items() if s == "running"]:
@@ -464,6 +474,11 @@ class FakeBtrfs:
         return out
 
     def _answer(self, command):
+        lines = self._answer_undated(command)
+        date = self.dates.get(command[-1]) if command[:3] == ["btrfs", "scrub", "status"] else None
+        return [_SCRUB_DATE_RX.sub(date, line) for line in lines] if date else lines
+
+    def _answer_undated(self, command):
         mount = command[-1]
         if command[:3] == ["btrfs", "filesystem", "show"]:
             return make_show(uuid_for(self.mounts.index(mount) + 1))
@@ -504,8 +519,9 @@ class FakeBtrfs:
         monkeypatch.setattr(module, "execute_commands", self.execute_commands)
         monkeypatch.setattr(module, "_run_scrub_cancel", self.run_scrub_cancel)
         monkeypatch.setattr(module.time, "time", self.time)
+        monkeypatch.setattr(module.time, "monotonic", lambda: self.clock + 10_000)  # a base of its own, as on a host
         monkeypatch.setattr(module.time, "sleep", self.sleep)
-        monkeypatch.setattr(module.multiCMD, "pretty_format_table", lambda rows, header=None: "TABLE")
+        monkeypatch.setattr(module.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
         return self
 
 

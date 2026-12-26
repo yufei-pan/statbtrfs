@@ -42,7 +42,7 @@ def _run(monkeypatch, capsys, show, stats, argv=()):
     """main() on /mnt/a with these replies at every read: (exit code, table rows, output lines, reads)."""
     command_map = install_status(monkeypatch, statbtrfs, {"/mnt/a": (show, stats, SCRUB_FINISHED_OK)})
     rows = []
-    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None: rows.extend(r) or "TABLE")
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs", "--color", "never", *argv])
     code = statbtrfs.main()
@@ -76,7 +76,7 @@ def test_where_the_kernel_still_has_every_device_open_shows_count_stands(monkeyp
     monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: (0, ["loop1", "loop2"], False))
     code, rows, out, reads = _run(monkeypatch, capsys, EL7_EVERY_DEVICE_MISSING, EL7_EVERY_DEVICE_MISSING_STATS)
     assert (code, [row[1] for row in rows], reads) == (statbtrfs.EXIT_PROBLEMS, ["2 missing"], 2), out
-    assert out == ["TABLE"]
+    assert out == ["TABLE", "/mnt/a: 2 of its devices missing."]
 
 
 def test_a_show_cut_short_before_its_rows_has_no_filesystem_in_it(monkeypatch, capsys):
