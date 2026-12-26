@@ -8,7 +8,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ## Open work
 
 ### Full gate before a cas-toolbox roll-up pins it
-- **0.55's full gate.** State: begun 2026-12-25, the day of its release. Done, at first runs: the suites on 3.14, 3.11 and 3.6; CentOS 7 on 3.11 and 3.6.8, the suite and real btrfs as root. Left: main's CI for its push (run 51874746802), the upgrade from PyPI. If it ends by Sunday 2026-12-27, the week-53 roll-up pins 0.55; if not, 0.54. From: cas/CLAUDE.md's Monday roll-up rule.
+- **0.55's full gate.** State: begun 2026-12-25, the day of its release. Done, at first runs: the suites on 3.14, 3.11 and 3.6; CentOS 7 on 3.11 and 3.6.8, the suite and real btrfs as root. Main's CI for its push (run 51874746802) is green in all its jobs at the first attempt. Left: the upgrade from PyPI. If it ends by Sunday 2026-12-27, the week-53 roll-up pins 0.55; if not, 0.54. From: cas/CLAUDE.md's Monday roll-up rule.
 
 ### statbtrfs 0.56 (after 0.55)
 - **The two deferred entries of docs/limitations.md** (both as in 0.54): a filesystem that btrfs forced read-only, and somebody then remounted read-only, reads healthy; the advice to resume a scrub can name a mount point that was unmounted meanwhile. State: not started. From: the build and reviews of 0.55, 2026-12-25, not asked.
