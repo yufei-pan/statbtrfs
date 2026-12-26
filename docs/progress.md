@@ -7,9 +7,11 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 
 ## Open work
 
-### statbtrfs 0.55 and later
-- **Two known limitations that end with a small change:** a `btrfs` that is not installed is named in the note; a reply cut by an abort is told by the command's exit code and no longer by the C library's text. State: built and reviewed twice (2026-12-25), each mend in; which filesystems a pattern selects was looked at from the top, as three rounds of findings landed there: a mount point selects its filesystem alone, anything else is the pattern it was in 0.54 (feat/055, 340e3c2); with no terminal it asks sudo nothing that sudo can refuse; both reviewed, their mend in (1cc4e0f, 2026-12-25); left: the embedded multiCMD 1.85, the version, CentOS 7 and the Mac. From: chief's order of 2026-12-24 to read the limitations anew.
-- **Under cron's PATH a healthy host exits 2:** root's crontab on CentOS 7 (and SUSE, Fedora) looks in `/usr/bin:/bin`, `btrfs` is in `/usr/sbin`, so a nightly `statbtrfs` says "btrfs not found on PATH" each time; statblk looks in the system's `sbin` folders since 1.64. From the second reader: a rule that lets `btrfs` run without a password beside one that asks makes a run from cron exit 1; a table in a pipe is cut to the terminal's width; a clock that is set back holds up `-s`. State: built for 0.55 (2026-12-25), reviewed with it. From: a fresh reader of the whole code (2026-12-25; it found nothing else here; a limit cut it short, another reads what was left), on the user's words to chief of 2026-12-25, "for the reviews and unfinished works, I think we should still finish them."
+### Full gate before a cas-toolbox roll-up pins it
+- **0.55's full gate.** State: begun 2026-12-25, the day of its release. Done, at first runs: the suites on 3.14, 3.11 and 3.6; CentOS 7 on 3.11 and 3.6.8, the suite and real btrfs as root. Left: main's CI for its push (run 51874746802), the upgrade from PyPI. If it ends by Sunday 2026-12-27, the week-53 roll-up pins 0.55; if not, 0.54. From: cas/CLAUDE.md's Monday roll-up rule.
+
+### statbtrfs 0.56 (after 0.55)
+- **The two deferred entries of docs/limitations.md** (both as in 0.54): a filesystem that btrfs forced read-only, and somebody then remounted read-only, reads healthy; the advice to resume a scrub can name a mount point that was unmounted meanwhile. State: not started. From: the build and reviews of 0.55, 2026-12-25, not asked.
 - **Check before 0.47's release, if a test VM has btrfs with sudo 1.9.14 or later: a scrub started on a terminal through sudo survives the terminal's close** (0.47's build measured it with real btrfs on sudo 1.8.23 only; on 1.9.16 a stand-in survived, and sudo gave the command no pty as its stdio is not a terminal). State: not run: no test VM has sudo 1.9.14 or later with btrfs (the root-test VM has sudo 1.9.13p3, 2026-11-28), so 0.49 was released without it (the main session's call, 2026-11-30); run it when such a VM exists. From: 0.47's second opinions (s05 item 10).
 
 - **Ideas for a later version** (from the 0.52 design, 2026-11-30, not asked): (1) statfs's `f_fsid` for a mount that does not open; (2) keep a reply that was whole in the first read when the read again's is not. State: measured (dc053sb, 2026-12-01), not recommended: (1) holds on both kernels but needs a second route on Python 3.6 and only removes Q2's split, seen only in the loop; (2) would cut about a third of root's exit 2s in the loop, and 0.53 removes all of them where a mount opens. Not planned; kept here until the user says drop.
@@ -33,6 +35,15 @@ The user's rulings on how the cas repos are worked, one line each; a line change
 
 ## Questions waiting for the user
 - Decided and answered questions, and the Calls to confirm of older releases, are in docs/progress/questions-decided.md (moved there word for word on 2026-12-25).
+- **Calls to confirm from 0.55 (released 2026-12-25; no answer needed unless you would reverse one):**
+  - (1) A mount point selects its filesystem alone: a cron line `-s /mnt/data/` scrubs /mnt/data and no longer the pools mounted below it, and `-s /` the root alone, both without a word. If you scrub by such a line, look at it once; for every pool give no pattern.
+  - (2) A pattern that matches nothing is named and ends with exit code 2, also where a shell turned `/mnt/*` into every folder there.
+  - (3) Decided by chief, not by you (C1360; to undo: "a path that is not mounted must never take a neighbour"): while pool1 is not mounted, `/mnt/pool1` still takes /mnt/pool10, as in 0.54; `/mnt/pool1/` does not.
+  - (4) `-s` ends with exit code 2 on every run where /var/lib/btrfs cannot be written (nodes with a read-only root), as btrfs keeps no record of the scrub there.
+  - (5) A sudo that needs no question for another reason than NOPASSWD (an ssh agent, Kerberos, an askpass program) is no longer asked once the run has outlived its terminal. With the terminal there nothing changes.
+  - (6) For programs that use the library: `main()` sets SIGCHLD, so a call from another thread than the main one raises ValueError.
+  - (7) Reviews with fewer readers than the rule asks: one outside second opinion was out (its plan's limit).
+  - (8) Agents' rule slips, nothing in the repo or on a machine affected: foreground waits, a heredoc, a pointless `cp` that failed and wrote nothing.
 
 ## Closed
 - Closed rows, one line each, newest first: docs/progress-closed.md.
