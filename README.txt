@@ -69,8 +69,6 @@ Upgrading to 0.56 from 0.55:
     scrubbed_data) writes none. 0.55 wrote one at every look, about 1 MB an hour. On a terminal nothing changes.
   - Output that can't be written (a full disk under the log) is said on stderr, exit 2 (1 beside a problem), and -s starts all
     its scrubs. 0.55 ended in a traceback, exit 1 or 120, after the first.
-  - At a terminal, where sudo wants a password for btrfs and none for some other command, it asks for it once. 0.55 did not
-    ask, and exited 2.
   - -d no longer skips a filesystem whose last scrub is dated more than a day in the future (the clock was wrong when it ran).
   Healthy now, exit 2 on every run in 0.55:
   - A filesystem with a mount that another one covers: it is read and scrubbed through a mount that leads to it.

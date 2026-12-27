@@ -156,12 +156,6 @@ entries go last, in the same commit as the change:
 - Original design was wrong because: the loop was made for the screen, where a table replaces the one before, and off a terminal the same tables were appended.
 - Lesson: decide for each kind of output what is news there. For a log that is a change of state; the figures that move at every look are left out of the comparison, not out of the table.
 
-## 2026-12-27 statbtrfs 0.56: a sign-in expected as a side effect of another question is checked
-- Changed: at a terminal, where statbtrfs can't run itself through sudo and `sudo -n btrfs filesystem show <first btrfs mount>` is refused, `sudo -v` asks for the password before the first read. 0.55 asked nothing then, and exited 2.
-- Why we had to change: `sudo -l <command>` asks for the password in most setups, and sudo remembers it, which every `sudo -n` after it counted on. With one NOPASSWD rule among the user's, for any command, it asks for none (sudoers' listpw), so a user with a password rule for btrfs was never asked.
-- Original design was wrong because: it took a side effect of the question for a part of its answer.
-- Lesson: where the next steps need something that an earlier one brings along, try the first of them, and get it outright where that fails. The try costs one refusal in a setup that is refused in any case, and none where it works.
-
 ## 2026-12-27 statbtrfs 0.56: an uncaught error speaks with the interpreter's exit code
 - Changed: a line that can't be written (a full disk under the log) no longer ends the run: -s goes on to its last filesystem, and the end says so on stderr, exit 2 (1 beside a problem). A character that stdout has no code for is written as \xe9. 0.55 ended in a traceback in both, exit 1 (or 120, from the interpreter's own last flush). A reader that went away still ends the run, 141.
 - Why we had to change: exit 1 is "problems found", so a full /var/log read as a sick filesystem, and `-s -m 1` left two of three pools unscrubbed; and a mount point /mnt/données did the same under cron on Python 3.6 on every run.
