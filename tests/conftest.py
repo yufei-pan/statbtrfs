@@ -77,7 +77,7 @@ def _kernel_devices_unknown(monkeypatch):
     import statbtrfs
 
     monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: None, raising=False)
-    # Nor its fsid: discovery then asks `btrfs filesystem show`, which the tests fake.
+    # Nor its fsid: a mount is then told by the filesystem's number in mountinfo.
     monkeypatch.setattr(statbtrfs, "kernel_fs_info", lambda mount: None, raising=False)
     # Nor its devices and counters: a read then runs `btrfs filesystem show` and `btrfs device stats`, which the tests
     # fake (fakes.FakeKernel answers the kernel's calls where a test asks for them).

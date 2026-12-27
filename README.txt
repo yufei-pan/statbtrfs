@@ -64,9 +64,9 @@ Upgrading to 0.56 from 0.55:
     gone. Where a btrfs lay over it, 0.55 showed that one in its place, exit 0.
   - A filesystem that btrfs forced read-only after an error, and somebody then remounted read-only, is a problem, exit 1, and -s
     does not scrub it. 0.55 read it as healthy. The note's words are new: "read-only, and takes no writes".
-  - -s and -w write a table to a pipe or a file (a log, cron's mail) only where something changed since the last one: a scrub
-    starts or ends, an error count goes up, a note comes or goes. The progress of a scrub alone (FS Used, scrub_rate,
-    scrubbed_data) writes none. 0.55 wrote one at every look, about 1 MB an hour. On a terminal nothing changes.
+  - -s and -w write a table to a pipe or a file (a log, `| tee`, cron's mail) only where something changed since the last one: a
+    scrub starts or ends, an error count goes up, a note comes or goes. A change of FS Used, scrub_rate or scrubbed_data alone
+    writes none. 0.55 wrote one at every look, about 1 MB an hour. On a terminal nothing changes.
   - Output that can't be written (a full disk under the log) is said on stderr, exit 2 (1 beside a problem), and -s starts all
     its scrubs. 0.55 ended in a traceback, exit 1 or 120, after the first.
   - -d no longer skips a filesystem whose last scrub is dated more than a day in the future (the clock was wrong when it ran).
