@@ -653,10 +653,11 @@ def first_btrfs_mount():
 # A filesystem that is read-only is forced only if btrfs says so. mountinfo does not tell: a mount that is read-write on it looks
 # forced, but `mount -o remount,ro` of one mount of several leaves the others so; and a forced one that is then remounted
 # read-only (which btrfs accepts) looks like one mounted `-o ro`. BTRFS_IOC_SYNC (_IO(0x94, 8)) tells: a filesystem in btrfs's
-# error state answers EROFS (btrfs_start_delalloc_roots, its first step), any other that is read-only has nothing to write and
-# answers 0, with nothing written. From the source of EL7's 3.10.0-1160.119.1 and of v3.14 to v6.17; a kernel before
-# those has another answer. Not BTRFS_IOC_START_SYNC, asked up to 0.55 where a mount is read-write: it tells the
-# same, but from v6.5 on it first deletes the inodes that a crash left orphaned, read-only or not.
+# error state answers EROFS (btrfs_start_delalloc_roots, its first step), any other that is read-only has nothing to write but
+# what a read-only scrub of its own left to be committed (seen on 3.10), and answers 0. From the source of EL7's
+# 3.10.0-1160.119.1 and of v3.14 to v6.17; a kernel before those has another answer. Not BTRFS_IOC_START_SYNC, asked up to 0.55
+# where a mount is read-write: it tells the same, but from v6.5 on it first deletes the inodes that a crash left orphaned, read-only
+# or not.
 BTRFS_IOC_SYNC = 0x9408
 UNTOLD = "untold"  # a forced-state value: it looks forced, and the ioctl could not tell
 

@@ -68,8 +68,8 @@ Upgrading to 0.56 from 0.55:
     gone. Where a btrfs lay over it, 0.55 showed that one in its place, exit 0; under anything else it said "Could not fetch
     complete info", exit 2.
   - A filesystem that btrfs forced read-only after an error, and somebody then remounted read-only, is a problem, exit 1, where
-    statbtrfs can open one of its mounts, and -s does not scrub it. 0.55 read it as healthy. The note's words are new:
-    "read-only, and takes no writes".
+    statbtrfs can open one of its mounts, and -s does not scrub it. 0.55 did not say so (exit 0, or 1 where an error count was
+    up). The note's words are new: "read-only, and takes no writes".
   - Output that can't be written (a full disk under the log) is said on stderr, exit 2 (1 beside a problem), and -s starts all
     its scrubs. 0.55 ended in a traceback, exit 1 or 120, after the first.
   - -d no longer skips a filesystem whose last scrub is dated more than a day in the future (the clock was wrong when it ran).
