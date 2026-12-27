@@ -304,7 +304,7 @@ B;$-a.01hCH;M_oI'cJj#_kspMd&8G4Y^YY,4E&h!Z/ZA"H39'13]nX@9I4^cYpE/ru;'b@BY-njrdj%
 s;=-CFY7G3HeLO2Co-jOF[O'''
 	exec(zlib.decompress(base64.a85decode(_SRC_B85)).decode("utf-8"), multiCMD.__dict__)
 
-version='0.55'
+version='0.56'
 __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
