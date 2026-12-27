@@ -1,5 +1,6 @@
 """A btrfs the kernel forced read-only after an error: reported in every mode, never scrubbed as healthy."""
 import errno
+import os
 
 import pytest
 
@@ -224,8 +225,9 @@ def test_a_filesystem_that_is_not_read_only_is_not_asked(monkeypatch):
 def test_sync_errno_is_the_errno_of_open_or_the_ioctl(tmp_path):
     real = real_sync_errno
     assert real(str(tmp_path / "missing")) == errno.ENOENT
-    # /dev is no btrfs; pytest's own folder can lie on one (openSUSE, Fedora).
-    assert real("/dev") in (errno.ENOTTY, errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP)
+    # /proc is no btrfs; pytest's own folder can lie on one (openSUSE, Fedora). macOS has no /proc, and no btrfs.
+    folder = "/proc" if os.path.isdir("/proc/self") else str(tmp_path)
+    assert real(folder) in (errno.ENOTTY, errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP)
     assert statbtrfs.BTRFS_IOC_SYNC == 0x9408
 
 
