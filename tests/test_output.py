@@ -5,6 +5,7 @@ import pytest
 
 import statbtrfs
 from fakes import (
+    CLOCK_START,
     SCRUB_ABORTED,
     SCRUB_FINISHED_ERRORS,
     SCRUB_FINISHED_OK,
@@ -266,7 +267,7 @@ def test_plain_run_that_stays_unknown_reads_three_more_times_and_exits_2(monkeyp
                      replies={"/mnt/a": [SCRUB_FAILED_LOCKED_WARNING] * 9}).install(monkeypatch, statbtrfs)
     assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
     assert fake.status_polls == 4
-    assert fake.clock == 1_000_000.0 + 3 * 0.5
+    assert fake.clock == CLOCK_START + 3 * 0.5
     assert "Could not read the scrub status of /mnt/a" in capsys.readouterr().out
 
 

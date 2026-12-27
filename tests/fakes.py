@@ -294,6 +294,8 @@ SCRUB_RESUMED = [
 
 SCRUB_TIME_BASIC = "Thu May  2 09:56:55 2024"
 SCRUB_TIME_ISO = "2024-05-02 09:56:55"
+# Of FakeBtrfs: a day after the scrubs in the records above.
+CLOCK_START = statbtrfs.parse_scrub_time_to_epoch(SCRUB_TIME_BASIC) + 24 * 3600
 
 
 def mountinfo_line(mount, mount_options="rw,relatime", super_options="rw,space_cache", n=40, device=None, parent=1, fstype="btrfs",
@@ -423,7 +425,7 @@ class FakeBtrfs:
     """
 
     def __init__(self, mounts, polls=2, running=(), finished=(), errors=(), start_results=None,
-                 clock=1_000_000.0, interrupt_on_sleep=None, stats_delay=0, old_progs=False, replies=None,
+                 clock=CLOCK_START, interrupt_on_sleep=None, stats_delay=0, old_progs=False, replies=None,
                  cancel_results=None):
         self.mounts = list(mounts)
         self.polls = polls

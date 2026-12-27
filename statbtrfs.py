@@ -1281,7 +1281,9 @@ def filter_recently_scrubbed(filesystems, exclude_recent_days):
             kept.append(fs)
             continue
 
-        if now - scrub_time_epoch < cutoff_seconds:
+        # One dated in the future ran while the clock was wrong: it says nothing. (Not one of up to a day: sudo's btrfs writes the
+        # time of the system's zone, and this process can have another.)
+        if -24 * 3600 < now - scrub_time_epoch < cutoff_seconds:
             skipped.append(fs)
         else:
             kept.append(fs)
