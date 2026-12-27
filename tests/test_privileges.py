@@ -253,8 +253,7 @@ def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, term
     statbtrfs.acquire_root([])
     assert non_root == []
     assert statbtrfs.USE_SUDO is True
-    show = ["btrfs", "filesystem", "show", "/mnt/a"]
-    assert checks[1:] == ([] if terminal else [["/usr/bin/sudo"] + show])
+    assert checks[1:] == ([] if terminal else [["/usr/bin/sudo", "btrfs", "filesystem", "show", "/mnt/a"]])
     seen = []
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", _fake_run_command(seen, stdout=["out"], stderr=["err"]))
     assert statbtrfs.execute_command(["btrfs", "scrub", "status", "/mnt/a"]) == ["out", "err"]
