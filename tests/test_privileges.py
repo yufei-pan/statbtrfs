@@ -246,18 +246,47 @@ def test_acquire_root_with_no_stdin_is_not_a_terminal_input(monkeypatch, non_roo
 def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, terminal):
     # e.g. sudoers allows only /usr/bin/btrfs: re-running the script is refused. With no terminal a plain
     # `sudo btrfs filesystem show <first mount>` follows, refused too here (a password sudo with nobody to ask), so the
-    # commands run as `sudo -n` there as well.
+    # commands run as `sudo -n` there as well. On one, sudo is asked to sign in (the next test).
     checks = _sudo_list_returns(monkeypatch, 1)
     monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: "/mnt/a")
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     statbtrfs.acquire_root([])
     assert non_root == []
     assert statbtrfs.USE_SUDO is True
-    assert checks[1:] == ([] if terminal else [["/usr/bin/sudo", "btrfs", "filesystem", "show", "/mnt/a"]])
+    show = ["btrfs", "filesystem", "show", "/mnt/a"]
+    assert checks[1:] == ([["/usr/bin/sudo", "-n", "--"] + show, ["/usr/bin/sudo", "-v"]] if terminal else [["/usr/bin/sudo"] + show])
     seen = []
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", _fake_run_command(seen, stdout=["out"], stderr=["err"]))
     assert statbtrfs.execute_command(["btrfs", "scrub", "status", "/mnt/a"]) == ["out", "err"]
     assert seen == [["sudo", "-n", "btrfs", "scrub", "status", "/mnt/a"]]
+
+
+@pytest.mark.parametrize("someone, mount, runs, asked", [
+    (True, "/mnt/a", False, True),    # a password rule for btrfs
+    (True, "/mnt/a", True, False),    # NOPASSWD, or what the listing asked for is remembered
+    (True, None, False, False),       # nothing to check
+    (False, "/mnt/a", False, False),  # `statbtrfs </dev/null &`: it would stop at the prompt
+], ids=["needs-a-password", "runs", "no-btrfs-mount", "no-one-to-ask"])
+def test_at_a_terminal_sudo_asks_for_the_password_that_btrfs_needs(monkeypatch, non_root, someone, mount, runs, asked):
+    # A password rule for btrfs beside a NOPASSWD one for anything else: `sudo -l` asks for no password then (listpw), and up to
+    # 0.55 nothing did: every command was refused, exit 2.
+    calls = []
+
+    def call(command, **kw):
+        calls.append(command[1:])
+        return 0 if command[1:] == ["-n", "--", "btrfs", "filesystem", "show", "/mnt/a"] and runs else 1
+
+    monkeypatch.setattr(statbtrfs.subprocess, "call", call)
+    monkeypatch.setattr(statbtrfs.sys.stdin, "isatty", lambda: someone, raising=False)
+    monkeypatch.setattr(statbtrfs, "_in_foreground", lambda: someone)
+    monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: True)
+    monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
+    monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
+    monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: mount)
+    statbtrfs.acquire_root([])
+    assert (["-v"] in calls) is asked
+    assert len(calls) == 1 + (someone and mount is not None) + asked
+    assert statbtrfs._as_root(["btrfs"]) == ["sudo", "-n", "btrfs"]
 
 
 @pytest.mark.parametrize("runs, prefix", [(0, ["sudo"]), (1, ["sudo", "-n"])], ids=["signs-in", "cannot"])
@@ -322,7 +351,7 @@ def test_a_run_that_lost_its_terminal_asks_one_plain_sudo_how_its_commands_run(m
     statbtrfs.acquire_root(["-s"])
     command = ["btrfs", "scrub", "status", "/mnt/b"]
     assert statbtrfs._as_root(command) == ["sudo", "-n"] + command
-    assert len(checks) == 1  # the re-exec check: no plain sudo while there is a terminal
+    assert ["/usr/bin/sudo", "btrfs", "filesystem", "show", "/mnt/a"] not in checks  # while there is a terminal
     del checks[:]
     monkeypatch.setattr(statbtrfs.subprocess, "call", lambda cmd, **kw: checks.append(cmd) or runs)
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)

@@ -471,6 +471,11 @@ def acquire_root(argv):
     else:
         # A terminal now, where the commands run as `sudo -n`. Once it is gone (`nohup`, a logout) _as_root asks the same.
         _PLAIN_SUDO_WITHOUT_TERMINAL = None
+        # The -l above asks for no password where any rule of the user's needs none, btrfs's or not. Where btrfs does not run
+        # without one, `sudo -v` asks, and sudo remembers it for the commands.
+        mount = first_btrfs_mount() if may_ask else None
+        if mount and not passes(['-n'], ['btrfs', 'filesystem', 'show', mount]):
+            subprocess.call([sudo, '-v'])
 
 def _plain_sudo_passes(sudo):
     """Whether one plain `sudo btrfs filesystem show <first btrfs mount>` runs, asked where there is no terminal."""
@@ -510,7 +515,7 @@ def _as_root(command):
     sudo's password prompt: on a terminal, as multiCMD starts each command in a process group of its own, and so
     does run_detached. There sudo 1.8.23 to 1.9.16 stopped and statbtrfs waited until a Ctrl-C, showing a password
     typed meanwhile; with -n it fails at once ("sudo: a password is required"), and the rest run on the password that
-    acquire_root's `sudo -l` asked for, where it could ask (stdin the terminal, or statbtrfs in the terminal's
+    acquire_root asked for, where it could ask (stdin the terminal, or statbtrfs in the terminal's
     foreground); a run it could not ask in has none, and fails there at once.
     With no terminal plain sudo can't stop at a terminal prompt: it asks an askpass helper if one is set (and waits for
     it), else it fails by itself; `-n` would refuse, before it tries, a sudo that authenticates without a question (a
@@ -1487,7 +1492,7 @@ def run_detached(command):
     stats available"). So the output goes to a file (reading a pipe to EOF would wait for the whole scrub), and the
     group of its own keeps the terminal's Ctrl-C away from it. Run as root, or with no terminal, it also gets a
     session of its own, away from the terminal's hangup. Through sudo on a terminal it stays in the terminal's session
-    instead, where sudo finds the password it remembers per terminal (asked by acquire_root's `sudo -l`), and it runs
+    instead, where sudo finds the password it remembers per terminal (asked by acquire_root), and it runs
     as `sudo -n`, as every command there: a hangup signals the session's leader and the terminal's foreground group,
     which it is not in."""
     in_terminal_session = USE_SUDO and _has_terminal()
