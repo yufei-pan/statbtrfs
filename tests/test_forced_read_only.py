@@ -66,7 +66,7 @@ REAL_ONE_MOUNT_RO = [
     "86 40 0:39 /sv /root/sample/b ro,relatime shared:69 - btrfs /dev/mapper/sample rw,seclabel,space_cache,subvolid=257,subvol=/sv",
 ]
 # `mount -o remount,ro` of one of two mounts: the other keeps rw on a read-only filesystem, as when forced, so
-# it is a candidate; BTRFS_IOC_SYNC then tells (EL7: success here, EROFS on a forced one).
+# it is a candidate; BTRFS_IOC_SYNC then tells: success here, EROFS on a forced one (measured on kernel 6.1; for EL7, from its source).
 REAL_REMOUNTED_RO_BESIDE = [
     "85 40 0:39 / /root/sample/a ro,relatime shared:67 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=5,subvol=/",
     "86 40 0:39 /sv /root/sample/b rw,relatime shared:69 - btrfs /dev/mapper/sample ro,seclabel,space_cache,subvolid=257,subvol=/sv",
