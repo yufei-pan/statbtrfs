@@ -626,8 +626,12 @@ def parse_mountinfo(lines):
         except ValueError:
             continue
         if fstype == 'btrfs':
-            mounts.append(Mount(name(fields[4]), fields[2], name(source), fields[5].split(',')[0] == 'rw',
-                                super_options.split(',')[0] == 'ro', mount_at(fields[4]) != fields[0]))
+            point = name(fields[4])
+            # A longer path than the kernel opens (PATH_MAX, 4096 bytes with its end) leads nowhere, and is not walked: that takes
+            # the square of its folders in time (400,000 of them: 28 s).
+            hidden = len(point.encode(errors='surrogateescape')) >= 4096 or mount_at(fields[4]) != fields[0]
+            mounts.append(Mount(point, fields[2], name(source), fields[5].split(',')[0] == 'rw',
+                                super_options.split(',')[0] == 'ro', hidden))
     return mounts
 
 def find_btrfs_mounts():
