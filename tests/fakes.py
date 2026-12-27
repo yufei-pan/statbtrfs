@@ -294,16 +294,21 @@ SCRUB_RESUMED = [
 
 SCRUB_TIME_BASIC = "Thu May  2 09:56:55 2024"
 SCRUB_TIME_ISO = "2024-05-02 09:56:55"
+# Of FakeBtrfs: a day after the scrubs in the records above.
+CLOCK_START = statbtrfs.parse_scrub_time_to_epoch(SCRUB_TIME_BASIC) + 24 * 3600
 
 
-def mountinfo_line(mount, mount_options="rw,relatime", super_options="rw,space_cache", n=40):
-    """A /proc/self/mountinfo line for a btrfs mount: its own options, then (after " - ") its filesystem's."""
-    return f"{n} 1 0:{n} / {mount} {mount_options} shared:{n} - btrfs /dev/mapper/x {super_options},subvolid=5,subvol=/"
+def mountinfo_line(mount, mount_options="rw,relatime", super_options="rw,space_cache", n=40, device=None, parent=1, fstype="btrfs",
+                   source="/dev/mapper/x"):
+    """A /proc/self/mountinfo line for a mount: its own options, then (after " - ") its filesystem's. n: the id of the mount;
+    parent: that of the mount it lies in; device: the number of its filesystem, "0:<n>" unless given."""
+    return (f"{n} {parent} {device or f'0:{n}'} / {mount} {mount_options} shared:{n} - {fstype} {source} {super_options},"
+            f"subvolid=5,subvol=/")
 
 
 def install_mountinfo(monkeypatch, module, lines):
-    """Serve ``lines`` as the contents of /proc/self/mountinfo (None: it can't be read)."""
-    monkeypatch.setattr(module, "read_mountinfo", lambda path=None: None if lines is None else list(lines))
+    """Serve ``lines`` as the contents of /proc/self/mountinfo."""
+    monkeypatch.setattr(module, "read_mountinfo", lambda path=None: list(lines))
 
 
 def uuid_for(n):
@@ -373,13 +378,21 @@ class CommandMap:
 
 
 def install_mounts(monkeypatch, module, lines):
-    """Serve ``lines`` as the contents of /proc/self/mounts."""
-    monkeypatch.setattr(module, "read_proc_mounts", lambda: list(lines))
+    """Serve the mounts that ``lines`` of /proc/self/mounts describe, as /proc/self/mountinfo lists them: a source is one
+    filesystem, and what is not mounted on / lies in it."""
+    devices, table = {}, []
+    for n, line in enumerate(lines, 40):
+        source, mount, fstype, options = line.split(" ")[:4]
+        device = devices.setdefault(source, f"0:{n}")
+        table.append(mountinfo_line(mount, options, options, 1 if mount == "/" else n, device, 0 if mount == "/" else 1, fstype, source))
+    install_mountinfo(monkeypatch, module, table)
 
 
 def install_status(monkeypatch, module, per_mount):
-    """Serve /proc/self/mounts plus show/stats/scrub status output: {mount: (show, stats, scrub)}."""
-    install_mounts(monkeypatch, module, [f"/dev/sdx {mount} btrfs rw 0 0" for mount in per_mount])
+    """Serve the mounts plus show/stats/scrub status output: {mount: (show, stats, scrub)}. Those whose show has the same uuid are
+    mounts of one filesystem."""
+    install_mounts(monkeypatch, module, [f"{module.parse_show_uuid(show) or mount} {mount} btrfs rw 0 0"
+                                         for mount, (show, _stats, _scrub) in per_mount.items()])
     mapping = {}
     for mount, (show, stats, scrub) in per_mount.items():
         mapping[("btrfs", "filesystem", "show", mount)] = show
@@ -412,7 +425,7 @@ class FakeBtrfs:
     """
 
     def __init__(self, mounts, polls=2, running=(), finished=(), errors=(), start_results=None,
-                 clock=1_000_000.0, interrupt_on_sleep=None, stats_delay=0, old_progs=False, replies=None,
+                 clock=CLOCK_START, interrupt_on_sleep=None, stats_delay=0, old_progs=False, replies=None,
                  cancel_results=None):
         self.mounts = list(mounts)
         self.polls = polls
@@ -513,7 +526,7 @@ class FakeBtrfs:
         self.clock += seconds
 
     def install(self, monkeypatch, module):
-        install_mounts(monkeypatch, module, [f"/dev/sdx {m} btrfs rw 0 0" for m in self.mounts])
+        install_mounts(monkeypatch, module, [f"/dev/fs{n} {m} btrfs rw 0 0" for n, m in enumerate(self.mounts)])
         monkeypatch.setattr(module, "start_scrub", self.start_scrub)
         monkeypatch.setattr(module, "execute_command", self.execute_command)
         monkeypatch.setattr(module, "execute_commands", self.execute_commands)
@@ -528,7 +541,7 @@ class FakeBtrfs:
 # The kernel's btrfs calls by their numbers, so that the fake answers each by its own: linux/ioctl.h's _IOC (direction 2
 # read, 3 read and write; size; magic 0x94; number), with the numbers and the argument sizes of linux/btrfs.h
 # (BTRFS_IOC_FS_INFO _IOR nr 31, btrfs_ioctl_fs_info_args 1024 bytes; DEV_INFO _IOWR 30, 4096 bytes; GET_DEV_STATS
-# _IOWR 52, 1032 bytes; SPACE_INFO _IOWR 20, the 16-byte header; START_SYNC _IOR 24, a u64). The same on x86 and ARM.
+# _IOWR 52, 1032 bytes; SPACE_INFO _IOWR 20, the 16-byte header; SYNC _IO 8). The same on x86 and ARM.
 # Typed here from the header and checked by hand against it (2026-12-01), not read from it: a number wrong the same way
 # in statbtrfs.py and here would pass.
 def _ioc(direction, nr, size):
@@ -536,7 +549,7 @@ def _ioc(direction, nr, size):
 
 
 IOC = {"FS_INFO": _ioc(2, 31, 1024), "DEV_INFO": _ioc(3, 30, 4096), "GET_DEV_STATS": _ioc(3, 52, 1032),
-       "SPACE_INFO": _ioc(3, 20, 16), "START_SYNC": _ioc(2, 24, 8)}
+       "SPACE_INFO": _ioc(3, 20, 16), "SYNC": _ioc(0, 8, 0)}
 IOC_NAMES = {request: name for name, request in IOC.items()}
 GiB = 1024 ** 3
 NO_ERRORS = (0, 0, 0, 0, 0)
@@ -550,7 +563,7 @@ def _u64(value):
 
 class FakeKernel:
     """The kernel as statbtrfs asks it, faked at the calls it makes: os.open of a mount or of a device path, and
-    fcntl.ioctl on an open mount (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO, START_SYNC); a device path the
+    fcntl.ioctl on an open mount (BTRFS_IOC_FS_INFO, DEV_INFO, GET_DEV_STATS, SPACE_INFO, SYNC); a device path the
     kernel lists is its own name for os.path.realpath, and the name a device-mapper node has (/sys/block/dm-N/dm/name,
     /dev/mapper/<name>) is the fake's too, never the host's. The real kernel_fs_info and kernel_reading are put back
     (conftest replaces them); kernel_devices stays as the test sets it.
@@ -563,7 +576,7 @@ class FakeKernel:
     not open (EACCES, as a mode 700 directory for a user who is not root). not_btrfs: mounts that open and refuse every
     call (ENOTTY, another filesystem mounted over it). nodes: {device path: errno its open fails with, 0 for none}
     (ENOENT: not there; ENXIO: a node with no disk behind it); a device path the kernel lists opens. fails: {call
-    name: errno} that call fails with (START_SYNC: EROFS as a forced read-only filesystem gives; it succeeds
+    name: errno} that call fails with (SYNC: EROFS as a forced read-only filesystem gives; it succeeds
     otherwise). dm_names: {"dm-3": "vg-data"}, each such node's name, whose /dev/mapper/<name> exists unless nodes says
     ENOENT for it; a dm node not listed has none (no such dm device). Any other path opens for real. calls: (mount,
     call name, devid)."""
@@ -625,7 +638,7 @@ class FakeKernel:
                 return io.StringIO(name + "\n")
             return open(path, *args, **kwargs)
 
-        def ioctl(fd, request, buf, *args):
+        def ioctl(fd, request, buf=None, *args):
             mount, name = opened[fd], IOC_NAMES[request]
             devid = int.from_bytes(buf[0:8], sys.byteorder) if name in ("DEV_INFO", "GET_DEV_STATS") else None
             self.calls.append((mount, name, devid))
@@ -647,8 +660,8 @@ class FakeKernel:
                 buf[8:16] = _u64(given if slots else len(kernel))
                 for n, (flags, total, used) in enumerate(kernel[:given]):
                     buf[16 + 24 * n:40 + 24 * n] = _u64(flags) + _u64(total) + _u64(used)
-            elif name == "START_SYNC":
-                assert len(buf) == 8  # the transaction's id goes there; statbtrfs reads only the call's errno
+            elif name == "SYNC":
+                assert buf is None
             elif devid not in devices:
                 raise OSError(errno.ENODEV, os.strerror(errno.ENODEV))
             elif name == "DEV_INFO":

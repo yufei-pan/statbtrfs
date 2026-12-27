@@ -102,3 +102,14 @@ def test_filter_recent_skips_a_scrub_finished_after_a_resume(monkeypatch):
     _serve_scrub_status(monkeypatch, {"/mnt/a": SCRUB_RESUMED})
     fs = _fs("/mnt/a")
     assert statbtrfs.filter_recently_scrubbed([fs], 7) == ([], [fs])
+
+
+@pytest.mark.parametrize("ahead, skipped", [(10 * 365 * 24 * 3600, False), (25 * 3600, False), (9 * 3600, True)],
+                         ids=["years", "over-a-day", "another-time-zone"])
+def test_filter_recent_does_not_trust_a_scrub_dated_in_the_future(monkeypatch, ahead, skipped):
+    # The clock was years ahead when it ran: up to 0.55 -d skipped that filesystem until then, "nothing to do", exit 0.
+    scrub_epoch = statbtrfs.parse_scrub_time_to_epoch("Thu May  2 09:56:55 2024")
+    monkeypatch.setattr(statbtrfs.time, "time", lambda: scrub_epoch - ahead)
+    _serve_scrub_status(monkeypatch, {"/mnt/a": SCRUB_FINISHED_OK})
+    fs = _fs("/mnt/a")
+    assert statbtrfs.filter_recently_scrubbed([fs], 7) == (([], [fs]) if skipped else ([fs], []))

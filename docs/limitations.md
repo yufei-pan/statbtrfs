@@ -31,9 +31,9 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   so that a password sudo can start it), so such a sudo refuses it as well: "Could not start scrub on <mount>:
   sudo: a password is required", exit 2 (0.46 started that scrub and then could not read its status, exit 2 too).
   Also, from reading, not measured, one case with no terminal after all: with such a sudo (or an askpass helper),
-  where the first btrfs mount by name cannot be shown (another filesystem mounted over it, or a sudo rule that
-  lists mount paths and leaves that one out), the deciding plain sudo fails and every command runs as `sudo -n`
-  and is refused, exit 2, where 0.46 failed only that mount.
+  where the first btrfs mount by name that leads to a btrfs cannot be shown (a sudo rule that lists mount paths and leaves that one out),
+  the deciding plain sudo fails and every command runs as `sudo -n` and is refused, exit 2, where 0.46 failed only
+  that mount.
 - Why: telling "would ask" from "would not" takes running sudo without `-n`: on a terminal that is 0.45's hang (a
   stopped sudo, and a password typed into it shown in clear), and with no terminal a failed login that
   pam_faillock counts. The re-review after 0.46's second fix round looked for a design that removes this (a probe
@@ -64,44 +64,35 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 - Revisit when: someone hits it.
 - Approved: chief's decision, 2026-11-30 (C322), not the user's words: a known limitation.
 
-### Behind the per-command sudo fallback, a reply that can be sudo's refusal is not read again, and a closed mount can split off
+### Behind the per-command sudo fallback, a reply that can be sudo's refusal is not read again
 - Kind: known limitation
-- What the operator sees, run as a user (not root) through the per-command sudo fallback:
-  1. A `btrfs device stats` or `btrfs filesystem show` that fails with nothing statbtrfs knows as btrfs's (sudo's
-     refusal, an empty reply, or show's own "ERROR:" line) is a failed read at once, whatever the other readings say:
-     "Could not read the device stats of <mount>: <its last line>" or "Could not fetch complete info for <mount>",
-     exit 2. Run as root, such a reply is read again once. A btrfs that a signal killed (EL7's btrfs-progs 4.9.1
-     aborts while devices are added back to back) is told by its exit status since 0.55, and read again in both.
-  2. A mount the kernel cannot be asked about (closed to the user, or with another filesystem mounted over it), whose
-     `filesystem show` at the start is refused, or aborts and aborts again, stays a filesystem of its own for the run
-     (as root too, for the aborts): two rows for one filesystem with subvolume mounts, and under `-s` "Scrub already
-     running on <mount>; counting it as running" for the second row (`-s -m 1` can start a second scrub of it once the
-     first ends). Measured on EL7 under back-to-back device adds with one of four mounts closed to the user and no
-     terminal: 10 of 5,242 runs (0.51: 2 of 4,560; Fisher p 0.044, worse than 0.51 in this one setup); with every mount
-     open none of 45,911. At a terminal none of 1,702 (0.54, which did not read an abort again there, beside it: 68 of
-     1,722, and 52 runs with exit 2).
+- What the operator sees: run as a user (not root) through the per-command sudo fallback, a `btrfs device stats` or
+  `btrfs filesystem show` that fails with nothing statbtrfs knows as btrfs's (sudo's refusal, an empty reply, or show's
+  own "ERROR:" line) is a failed read at once, whatever the other readings say: "Could not read the device stats of
+  <mount>: <its last line>" or "Could not fetch complete info for <mount>", exit 2. Run as root, such a reply is read
+  again once. A btrfs that a signal killed (EL7's btrfs-progs 4.9.1 aborts while devices are added back to back) is told
+  by its exit status since 0.55, and read again in both.
 - Why: sudo's refusal and btrfs's own failure both exit 1, and asking again can count another failed login with
   pam_faillock; telling them apart would mean matching texts that statbtrfs does not control.
-- Revisit when: someone hits it. For (2), also when a mount statbtrfs cannot open is grouped without `filesystem show`
-  (the filesystem's device number in /proc/self/mountinfo, or statfs's f_fsid, needs no open).
-- Approved: chief's decisions, 2026-11-30, not the user's words: C323 (device stats), C328 (`filesystem show`), C340
-  (the start). (2) as narrowed in 0.52: 2026-12-02, the user chose "Approve narrower entry (Recommended)". 0.55 took the
-  aborts at a terminal out, and with them C340's poll shape that was worse than 0.50.
+- Revisit when: someone hits it.
+- Approved: chief's decisions, 2026-11-30, not the user's words: C323 (device stats), C328 (`filesystem show`).
 
 ### A sudoers rule that lists mount paths must list each filesystem's first mount by name
 - Kind: known limitation
 - What the operator sees: run as a user (not root) through the per-command sudo fallback, with a sudoers rule for
-  btrfs that lists mount paths, a filesystem with several mounts whose first mount by name (the one statbtrfs reads
-  it through, and scrubs it through unless that mount is read-only) is not in the rule is skipped whole. With a rule
-  for /mnt/pool only, and the same filesystem also at /mnt/backup (measured with sudo 1.9.16): `statbtrfs pool` says
+  btrfs that lists mount paths, a filesystem with several mounts whose first mount by name that is a folder with
+  nothing mounted over it (the one statbtrfs reads it through, and scrubs it through unless that mount is read-only)
+  is not in the rule is skipped whole. With a rule for /mnt/pool only, and the same filesystem also at /mnt/backup
+  (measured with sudo 1.9.16): `statbtrfs pool` says
   "Could not fetch complete info for /mnt/backup, /mnt/pool: sudo: a password is required. Skipping...", no row,
   exit 2; `statbtrfs -s pool` says "Could not start scrub on /mnt/backup", no scrub, exit 2. 0.51 read and scrubbed
   it through the listed mount (a row, exit 0; with no pattern a row and a note for the other mount, exit 2), as it
   asked `filesystem show` for each mount and a refused one stayed a filesystem of its own. Where the listed mount is
   the first by name, 0.52 and later are better: exit 0 where 0.51 exited 2.
-- Workaround: list each filesystem's first mount by name (for `-s` also its first mount that is not read-only), or
-  all its mounts, in the rule; or let the rule allow `btrfs` with any path; or run statbtrfs as root.
-- Why: since 0.52 the mounts are grouped by the kernel's own filesystem id, so a refused mount can no longer be told
+- Workaround: list each filesystem's first mount by name that is a folder with nothing mounted over it (for `-s` also
+  its first mount that is not read-only), or all its mounts, in the rule; or let the rule allow `btrfs` with any path;
+  or run statbtrfs as root.
+- Why: the kernel tells which mounts are of one filesystem, so a refused mount can no longer be told
   apart from the rest by a refused show; learning which mount sudo allows would take a sudo command for each mount at
   the start (the part 0.52 removes), or another try after a refusal, which can count another failed login with
   pam_faillock.
@@ -114,7 +105,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   per-command `sudo` fallback, with the mount point's directory closed to them), and that filesystem reads read-only in
   /proc/self/mountinfo as a forced one would: its row says statbtrfs could not tell whether the kernel forced it read-only, and
   the exit code is 2.
-- Why: the forced state is told apart from an `-o ro` mount only by BTRFS_IOC_START_SYNC on an open mount, which needs a
+- Why: the forced state is told apart from an `-o ro` mount only by BTRFS_IOC_SYNC on an open mount, which needs a
   descriptor of statbtrfs's own; running that call through sudo would take a second process and code path for a rare setup. Running
   statbtrfs as root avoids it.
 - Revisit when: an operator hits it on a setup where statbtrfs can't run as root.
@@ -150,21 +141,3 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the disk about the path.
 - Approved: chief's decision C1360, 2026-12-25, not the user's words. To undo, the user says: "a path that is not mounted
   must never take a neighbour".
-
-### A filesystem that btrfs forced read-only and somebody then remounted read-only reads healthy
-- Kind: deferred
-- What the operator sees: btrfs forced a filesystem read-only after an error, and somebody then ran `mount -o remount,ro`
-  on every mount of it: no "forced read-only", and exit 0 where no error counter went up; -s scrubs it. As in 0.54.
-- Why: /proc/self/mountinfo then reads as for one mounted `-o ro`. BTRFS_IOC_START_SYNC tells the two apart (measured on EL7
-  and 6.1), but from kernel 6.5 on it first deletes the inodes a crash left orphaned, also on a filesystem mounted `-o ro`
-  (from the source): a check must not write to a filesystem mounted read-only.
-- Revisit when: the next version. BTRFS_IOC_SYNC answers a forced filesystem with EROFS too and deletes nothing (from the
-  source of 6.12); measure it first on EL7, whose kernel may not pass the answer on, and on a current kernel.
-
-### The advice to resume a scrub can name a mount point that is gone
-- Kind: deferred
-- What the operator sees: with -s or -w, a filesystem mounted in several places is unmounted at one of them meanwhile, and
-  its last scrub did not complete: "continue it with `btrfs scrub resume <path>`" can name the unmounted one. The command
-  then fails, or, where that path lies on another btrfs (a btrfs root), is about that one's scrub. As in 0.54.
-- Why: the advice is made from the mounts found at the start, not from those still there.
-- Revisit when: the next version.

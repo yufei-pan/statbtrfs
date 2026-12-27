@@ -83,7 +83,7 @@ def test_run_as_root_the_commands_get_libc_fatal_stderr(monkeypatch):
 def test_behind_the_fallback_libc_fatal_stderr_is_not_set(monkeypatch, non_root):
     # sudo's env_reset would drop it: the fallback leaves the environment as it found it.
     _sudo_list_returns(monkeypatch, 1)
-    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: [])
+    monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: None)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)  # acquire_root sets it: restored after the test
     monkeypatch.delenv("LIBC_FATAL_STDERR_", raising=False)
     statbtrfs.acquire_root([])
@@ -181,7 +181,7 @@ def test_with_nobody_to_ask_the_sudo_rule_decides_the_way(monkeypatch, non_root,
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
-    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
+    monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: "/mnt/a")
     if reruns:
         with pytest.raises(Execv):
             statbtrfs.acquire_root(["-s", "pool"])
@@ -248,7 +248,7 @@ def test_acquire_root_falls_back_to_per_command_sudo(monkeypatch, non_root, term
     # `sudo btrfs filesystem show <first mount>` follows, refused too here (a password sudo with nobody to ask), so the
     # commands run as `sudo -n` there as well.
     checks = _sudo_list_returns(monkeypatch, 1)
-    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
+    monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: "/mnt/a")
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     statbtrfs.acquire_root([])
     assert non_root == []
@@ -280,7 +280,7 @@ def test_with_no_terminal_one_plain_sudo_decides_how_the_commands_run(monkeypatc
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
-    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
+    monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: "/mnt/a")
     statbtrfs.acquire_root(["-s"])
     assert checks[0][:3] == ["/usr/bin/sudo", "-n", "-l"]
     assert checks[1:] == [["/usr/bin/sudo", "btrfs", "filesystem", "show", "/mnt/a"]]
@@ -303,7 +303,7 @@ def test_with_no_terminal_and_no_btrfs_mount_there_is_no_probe(monkeypatch, non_
     monkeypatch.setattr(statbtrfs, "_in_foreground", lambda: False)
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: False)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
-    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: [])
+    monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: None)
     statbtrfs.acquire_root([])
     assert [c[:3] for c in checks] == [["/usr/bin/sudo", "-n", "-l"]]
     assert statbtrfs.USE_SUDO is True
@@ -317,7 +317,7 @@ def test_a_run_that_lost_its_terminal_asks_one_plain_sudo_how_its_commands_run(m
     checks = _sudo_list_returns(monkeypatch, 1)
     monkeypatch.setattr(statbtrfs, "USE_SUDO", False)
     monkeypatch.setattr(statbtrfs, "_PLAIN_SUDO_WITHOUT_TERMINAL", True)
-    monkeypatch.setattr(statbtrfs, "find_btrfs_mounts", lambda: ["/mnt/a", "/mnt/b"])
+    monkeypatch.setattr(statbtrfs, "first_btrfs_mount", lambda: "/mnt/a")
     monkeypatch.setattr(statbtrfs, "_has_terminal", lambda: True)
     statbtrfs.acquire_root(["-s"])
     command = ["btrfs", "scrub", "status", "/mnt/b"]
@@ -492,7 +492,7 @@ def test_btrfs_replies_carry_stderr_after_stdout(monkeypatch):
     monkeypatch.setattr(statbtrfs.multiCMD, "run_commands", run_commands)
     monkeypatch.setattr(statbtrfs.multiCMD, "run_command", run_command)
     install_mounts(monkeypatch, statbtrfs, ["/dev/sdx /mnt/a btrfs rw 0 0"])
-    fs = {"uuid": None, "mounts": ["/mnt/a"]}
+    [fs] = statbtrfs.discover_filesystems(statbtrfs.find_btrfs_mounts())
     status = statbtrfs.build_status(statbtrfs.poll_filesystems([fs]))
     assert status.scrubs["/mnt/a"]["scrub_status"] == "unknown"
     assert status.failures == ["/mnt/a"]

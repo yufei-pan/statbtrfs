@@ -29,11 +29,11 @@ options:
   -V, --version         show program's version number and exit
 
 Exit status: 0 healthy; 1 problems found (device errors, scrub errors, missing devices, or a
-filesystem forced read-only after an error); 2 the check failed (no btrfs mount, or a pattern that matches
-none, an unreadable filesystem, a scrub status or device stats that could not be read, a scrub that did
-not complete or left no record, an unreadable /proc/self/mountinfo, or a filesystem that could not be
-asked whether it was forced read-only, no root); 130 interrupted; 141 the reader of stdout went away
-(| head).
+filesystem forced read-only after an error); 2 the check failed (no btrfs mount, a pattern that matches
+none, a btrfs that another mount hides, an unreadable filesystem, a scrub status or device stats that
+could not be read, a scrub that did not complete or left no record, an unreadable /proc/self/mountinfo, a
+filesystem that could not be asked whether it was forced read-only, output that could not be written, no
+root); 130 interrupted; 141 the reader of stdout went away (| head).
 
 Known limitations (see docs/limitations.md):
   - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs that your PATH or an sbin folder has and
@@ -48,14 +48,46 @@ Known limitations (see docs/limitations.md):
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for all of btrfs
     (the path that `command -v btrfs` gives as root, no arguments), or running statbtrfs as root, avoids it.
   - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
-    first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
-    one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
-    with sudo's refusal) and exit 2. A rule for `btrfs` with any path, or running statbtrfs as root, avoids it.
+    first mount by name that is a folder with nothing mounted over it (the one statbtrfs reads it through; for -s also its
+    first mount that is not read-only, the one it scrubs through), or all its mounts: otherwise that filesystem is skipped
+    ("Could not fetch complete info", with sudo's refusal) and exit 2. A rule for `btrfs` with any path, or running
+    statbtrfs as root, avoids it.
   - Run as root, while a disk's SCSI host is in error recovery (a failing disk, a lost path), a read waits in
     statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
     returns (0.52 took as long to print its table, but a signal ended it within seconds).
   - A full path that is not mounted is a pattern: `/mnt/pool1` then takes /mnt/pool10 in its place, exit 0, also with -s.
     `/mnt/pool1/`, with the slash at its end, does not.
+
+Upgrading to 0.56 from 0.55:
+  Look at your cron jobs and scripts first: these change what a log holds, or an exit code.
+  - -s and -w write a table to a pipe or a file (a log, `| tee`, cron's mail) where something changed since the last one (a scrub
+    starts or ends, an error count goes up, a note comes or goes), else every 20 seconds: `mssh -T` stops a command that prints
+    nothing for 50. 0.55 wrote one at every look, about 1 MB an hour. On a terminal nothing changes.
+  - A btrfs that no path leads to, because another mount lies over it or over a folder above it, is named, "Not checked: another
+    mount hides /mnt/pool (the btrfs on /dev/sdb1).", and the exit code is 2 (1 beside a problem) until the mount over it is
+    gone. Where a btrfs lay over it, 0.55 showed that one in its place, exit 0; under anything else it said "Could not fetch
+    complete info", exit 2.
+  - A filesystem that btrfs forced read-only after an error, and somebody then remounted read-only, is a problem, exit 1, where
+    statbtrfs can open one of its mounts, and -s does not scrub it. 0.55 did not say so (exit 0, or 1 where an error count was
+    up). The note's words are new: "read-only, and takes no writes".
+  - Output that can't be written (a full disk under the log) is said on stderr, exit 2 (1 beside a problem), and -s starts all
+    its scrubs. 0.55 ended in a traceback, exit 1 or 120, after the first.
+  - -d no longer skips a filesystem whose last scrub is dated more than a day in the future (the clock was wrong when it ran).
+  - Mounts of one filesystem that do not open for the user are one filesystem, as open ones are: no second row or scrub. Behind
+    a sudoers rule that lists mount paths, the first by name must then be listed, or the filesystem is skipped whole, with no
+    scrub (0.55 read and scrubbed it through a listed one).
+  - The note "no longer mounted", for a filesystem that goes while -s or -w runs, now reads "no longer mounted, or hidden by
+    another mount".
+  Healthy now, and not in 0.55:
+  - A filesystem with a mount that another one covers: it is read and scrubbed through a mount that leads to it. A pattern that
+    names the covered path takes it too, unless another btrfs lies there: the path means that one.
+  - A filesystem of which a single file is mounted (/etc/machine-id), where that name comes before those of its folders.
+  - One with a name that stdout has no code for (/mnt/données under cron on Python 3.6: a traceback, exit 1): it shows
+    escaped, /mnt/donn\udcc3\udca9es.
+  Also:
+  - "continue it with `btrfs scrub resume <mount>`" names a mount that is still there.
+  - The embedded multiCMD is now 1.86. It runs whenever the installed multiCMD is older than 1.86, missing, or fails to
+    import. Reports and exit codes do not change.
 
 Upgrading to 0.55 from 0.54:
   Look at your cron jobs and scripts first: these change what a run selects, or its exit code.

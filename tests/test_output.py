@@ -5,6 +5,7 @@ import pytest
 
 import statbtrfs
 from fakes import (
+    CLOCK_START,
     SCRUB_ABORTED,
     SCRUB_FINISHED_ERRORS,
     SCRUB_FINISHED_OK,
@@ -21,10 +22,12 @@ from fakes import (
     SCRUB_FAILED_READ_MODERN,
     SCRUB_NEVER,
     SCRUB_OLD_INTERRUPTED,
+    SCRUB_RUNNING,
     FakeBtrfs,
     install_status,
     make_show,
     make_stats,
+    mountinfo_line,
     uuid_for,
 )
 
@@ -264,7 +267,7 @@ def test_plain_run_that_stays_unknown_reads_three_more_times_and_exits_2(monkeyp
                      replies={"/mnt/a": [SCRUB_FAILED_LOCKED_WARNING] * 9}).install(monkeypatch, statbtrfs)
     assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
     assert fake.status_polls == 4
-    assert fake.clock == 1_000_000.0 + 3 * 0.5
+    assert fake.clock == CLOCK_START + 3 * 0.5
     assert "Could not read the scrub status of /mnt/a" in capsys.readouterr().out
 
 
@@ -359,8 +362,8 @@ def test_reexec_passes_the_color_decision_on(monkeypatch):
 # --- buffering ------------------------------------------------------------------
 
 def test_print_flushes_every_line():
-    assert isinstance(statbtrfs.print, functools.partial)
-    assert statbtrfs.print.keywords == {"flush": True}
+    assert isinstance(statbtrfs._print, functools.partial)
+    assert statbtrfs._print.keywords == {"flush": True}
 
 
 # --- redraw ---------------------------------------------------------------------
@@ -409,6 +412,47 @@ def test_scrub_appends_when_not_a_terminal(monkeypatch, capsys):
     assert statbtrfs.CLEAR_SCREEN not in _scrub_run(monkeypatch, capsys, is_tty=False)
 
 
+@pytest.mark.parametrize("argv", [["-w", "-i", "1"], ["-s", "-i", "1", "--scrub-command-lockout", "0"]], ids=["watch", "scrub"])
+@pytest.mark.parametrize("is_tty", [False, True], ids=["log", "terminal"])
+def test_a_log_gets_a_table_where_something_changed_not_at_every_look(monkeypatch, capsys, argv, is_tty):
+    # 41 looks, a second apart, at a scrub on its way: up to 0.55 a log, or cron's mail, got 40 tables, about 1 MB an hour at the
+    # default -i 2. One every 20 s stays: `mssh -T` stops a command that prints nothing for 50 s, and its other pools were not scrubbed.
+    running = [[line.replace("40.00GiB", f"{look}.00GiB").replace("20.00MiB/s", f"{look}.50MiB/s") for line in SCRUB_RUNNING]
+               for look in range(1, 41)]
+    before = [None] if "-s" in argv else []  # -s reads the record before it starts
+    fake = FakeBtrfs(["/mnt/a"], polls=41, running=["/mnt/a"] if "-w" in argv else [],
+                     replies={"/mnt/a": before + running}).install(monkeypatch, statbtrfs)
+    rows = []
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
+    _tty(monkeypatch, is_tty)
+    assert _run(monkeypatch, argv, table=False) == statbtrfs.EXIT_OK
+    assert fake.state["/mnt/a"] == "finished"
+    assert len(rows) == capsys.readouterr().out.count("TABLE")
+    states = [row[8] for row in rows]
+    if is_tty:
+        assert states.count("running") >= 40 and [row[11] for row in rows][:3] == ["1.00GiB", "2.00GiB", "3.00GiB"]
+    else:
+        assert states == ["running"] * 3 + ["finished"] and [row[11] for row in rows][:2] == ["1.00GiB", "21.00GiB"]
+
+
+@pytest.mark.parametrize("column, cell, written", [
+    ("FS Used", "2.00GiB", 1), ("scrub_rate", "1.00MiB/s", 1), ("scrubbed_data", "9.00GiB", 1),  # the progress
+    ("r_err", "3", 2), ("Path", "/dev/sda, 1 missing", 2), ("scrub_status", "finished", 2), ("scrub_time", "later", 2),
+    ("error_summary", "csum=1", 2), ("Mount", "forced read-only: /mnt/a", 2),
+])
+def test_a_table_is_written_to_a_log_again_for_anything_but_the_progress(monkeypatch, capsys, column, cell, written):
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: 1_000_000.0)
+    monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: "TABLE")
+    screen = statbtrfs.Screen(redraw=False)
+    row = ["0"] * len(statbtrfs.TABLE_HEADER)
+    other = [cell if name == column else "0" for name in statbtrfs.TABLE_HEADER]
+    for cells in (row, row, other, other):
+        screen.show_status(statbtrfs.Status([cells], [], [], [], ["note"], {}))
+    assert capsys.readouterr().out == "TABLE\nnote\n" * written
+    screen.show_status(statbtrfs.Status([other], [], [], [], ["another note"], {}))
+    assert capsys.readouterr().out == "TABLE\nanother note\n"
+
+
 def test_screen_flush_prints_held_messages_once(capsys):
     screen = statbtrfs.Screen(redraw=True)
     screen.event("skipping /mnt/a")
@@ -422,10 +466,9 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import statbtrfs
 fields = ["mount", "path" * 20 + "END"] + ["0"] * (len(statbtrfs.TABLE_HEADER) - 2)
-statbtrfs.find_btrfs_mounts = lambda: ["/mnt/a"]
+statbtrfs.read_mountinfo = lambda: ["40 1 0:40 / /mnt/a rw shared:1 - btrfs /dev/sdx rw,space_cache"]
 statbtrfs.btrfs_not_found = lambda: False
 statbtrfs._is_root = lambda: True
-statbtrfs.discover_filesystems = lambda mounts: [{"uuid": None, "mounts": mounts}]
 statbtrfs.poll_filesystems = lambda filesystems: []
 statbtrfs.build_status = lambda polled: statbtrfs.Status([fields], [], [], [], [], {})
 sys.argv = ["statbtrfs", "--color", "never"]
@@ -466,7 +509,7 @@ def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, columns, w
     assert (b"path" * 20 + b"END" in out) is whole
 
 
-# As /proc/self/mounts has them: a line break, an escape sequence and a byte that is not UTF-8.
+# As /proc/self/mountinfo has them: a line break, an escape sequence and a byte that is not UTF-8.
 ODD_NAMES = {r"/mnt/two\012lines": r"/mnt/two\nlines", "/mnt/\x1b[2Jcleared": r"/mnt/\x1b[2Jcleared",
              "/mnt/caf\udce9": r"/mnt/caf\udce9"}
 
@@ -475,7 +518,7 @@ ODD_NAMES = {r"/mnt/two\012lines": r"/mnt/two\nlines", "/mnt/\x1b[2Jcleared": r"
 @pytest.mark.parametrize("line, shown", sorted(ODD_NAMES.items()), ids=["escape", "not-utf-8", "line-break"])
 def test_a_name_is_shown_on_one_line_whatever_it_holds(monkeypatch, capsys, line, shown, argv):
     # Up to 0.54 a line break split the table and the notes, and a name that is not UTF-8 ended the run in a traceback.
-    mount = statbtrfs.parse_proc_mounts([f"/dev/sdx {line} btrfs rw 0 0"])[0]
+    mount = statbtrfs.parse_mountinfo([mountinfo_line(line)])[0].point
     aborted = {} if argv else {mount: [SCRUB_ABORTED]}  # the table: a note names it, the last scrub did not complete
     fake = FakeBtrfs([mount], polls=1, errors=[mount], replies=aborted).install(monkeypatch, statbtrfs)
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",

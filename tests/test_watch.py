@@ -2,7 +2,7 @@
 import pytest
 
 import statbtrfs
-from fakes import SCRUB_FAILED_LOCKED, SCRUB_FAILED_READ_MODERN, SCRUB_OLD_INTERRUPTED, FakeBtrfs
+from fakes import CLOCK_START, SCRUB_FAILED_LOCKED, SCRUB_FAILED_READ_MODERN, SCRUB_OLD_INTERRUPTED, FakeBtrfs
 
 
 def _run(monkeypatch, argv):
@@ -16,7 +16,7 @@ def test_watch_follows_running_scrubs_until_idle(monkeypatch):
     assert fake.started == []          # never starts a scrub
     assert fake.status_polls == 4      # running, running, running, finished
     assert fake.sleeps == 3
-    assert fake.clock == 1_000_000.0 + 3 * 5
+    assert fake.clock == CLOCK_START + 3 * 5
     assert code == statbtrfs.EXIT_OK
 
 
@@ -57,7 +57,7 @@ def test_watch_does_not_hold_for_an_interrupted_scrub_of_long_ago(monkeypatch):
     # (the interrupted of a scrub's end lasts a millisecond), 3 times.
     assert _run(monkeypatch, ["-w"]) == statbtrfs.EXIT_FAILURE
     assert fake.status_polls == 4
-    assert fake.clock == 1_000_000.0 + 3 * statbtrfs.REREAD_SECONDS
+    assert fake.clock == CLOCK_START + 3 * statbtrfs.REREAD_SECONDS
 
 
 def test_watch_first_poll_on_the_moment_a_scrub_ends_reads_again(monkeypatch):

@@ -21,7 +21,7 @@ import types
 import pytest
 
 import statbtrfs
-from fakes import (SCRUB_FAILED_LOCKED, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, SCRUB_TIME_BASIC,
+from fakes import (CLOCK_START, SCRUB_FAILED_LOCKED, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING,
                    install_mounts, reply, uuid_for)
 
 
@@ -128,15 +128,14 @@ MOMENTS = {  # (show, stats, kernel) of the moment, and whether the second read 
     "el7-btrfs-progs-show-aborted": ((SHOW_ABORT_REAL, HEALTHY_STATS, OPEN), False),
 }
 
-# The scrub's time, in SCRUB_FINISHED_OK, is a day before the clock starts: -d 7 skips that filesystem.
-CLOCK_START = statbtrfs.parse_scrub_time_to_epoch(SCRUB_TIME_BASIC) + 24 * 3600
+# The scrub's time, in SCRUB_FINISHED_OK, is a day before CLOCK_START: -d 7 skips that filesystem.
 
 
 def _run(monkeypatch, capsys, polls, argv=(), record=None):
     """Run statbtrfs (main()) with polls {mount: [(show, stats, kernel) or (show, stats, kernel, scrub), ...]}: a
     filesystem's first read, second read and so on (a read: a batch of commands with its `device stats` in it, and the
     kernel asked after it); the last repeats, and the scrub status is SCRUB_FINISHED_OK unless given. A command outside a
-    read (the discovery's show, the scrub status that -d and -s ask for first) gets the reply of the read to come, or, for
+    read (the scrub status that -d and -s ask for first) gets the reply of the read to come, or, for
     the scrub status of a mount in record ({mount: reply}), that one. Returns a namespace: code, rows, out (the output's
     lines), batches (the mounts each read held), events ("read" and "wait" in order), waits."""
     mounts = sorted(polls)

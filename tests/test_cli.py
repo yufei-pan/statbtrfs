@@ -167,9 +167,8 @@ def test_main_polls_every_filesystem_in_one_batch(monkeypatch):
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda rows, header=None, **k: "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
     statbtrfs.main()
-    assert [c[0] for c in cm.calls] == ["cmds", "cmds"]  # discovery, then one status poll
-    discovery, poll = cm.calls[0][1], cm.calls[1][1]
-    assert sorted(c[3] for c in discovery) == ["/", "/home", "/mnt/pool", "/var/log"]
+    assert [c[0] for c in cm.calls] == ["cmds"]  # discovery runs none
+    poll = cm.calls[0][1]
     assert sorted(c[:3] for c in poll) == sorted(
         [["btrfs", "filesystem", "show"], ["btrfs", "device", "stats"], ["btrfs", "scrub", "status"]] * 2
     )
@@ -313,8 +312,7 @@ _SCRUB_ONE_MOUNT = """
 import sys
 sys.path.insert(0, sys.argv.pop(1))
 import statbtrfs
-statbtrfs.read_proc_mounts = lambda: ["/dev/sdx /nonexistent/a btrfs rw 0 0"]
-statbtrfs.read_mountinfo = lambda path=None: []
+statbtrfs.read_mountinfo = lambda: ["40 1 0:40 / /nonexistent/a rw shared:1 - btrfs /dev/sdx rw,space_cache"]
 statbtrfs._is_root = lambda: True
 sys.exit(statbtrfs.main())
 """
@@ -333,3 +331,8 @@ def test_a_parent_that_ignores_sigchld_hides_no_failed_command(tmp_path):
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
     assert "Could not start scrub on /nonexistent/a: ERROR: refused\n" in done.stdout, done.stdout + done.stderr
     assert "Started" not in done.stdout and done.returncode == statbtrfs.EXIT_FAILURE
+
+
+def test_the_readme_has_the_exit_codes_as_the_help_does():
+    with open(statbtrfs.__file__.replace("statbtrfs.py", "README.txt"), encoding="utf-8") as readme:
+        assert statbtrfs.build_parser().epilog in " ".join(readme.read().split())
