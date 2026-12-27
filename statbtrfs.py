@@ -348,11 +348,12 @@ EVENT_LINES = 10
 
 class Screen:
     """Prints status tables. With redraw (-s on a terminal) each table replaces the previous one and
-    recent messages stay listed under it; otherwise everything is appended, which suits logs."""
+    recent messages stay listed under it; otherwise what is new is appended, which suits logs."""
 
     def __init__(self, redraw):
         self.redraw = redraw
         self.events = []
+        self.steady = None  # of the last Status shown (show_status)
 
     def event(self, message):
         message = one_line(message)
@@ -374,6 +375,15 @@ class Screen:
             return
         lines += self.events
         print(CLEAR_SCREEN + table + ("\n\n" + "\n".join(lines) if lines else ""))
+
+    def show_status(self, status):
+        """show() of a Status. -s and -w look every -i seconds for hours, and without redraw (a log, cron's mail) a table is written
+        only where something changed since the last but the figures of a scrub on its way."""
+        steady = [[cell for name, cell in zip(TABLE_HEADER, row) if name not in ("FS Used", "scrub_rate", "scrubbed_data")]
+                  for row in status.rows] + status.notes
+        if self.redraw or steady != self.steady:
+            self.show(status_table(status.rows), status.notes)
+        self.steady = steady
 
 # Prefix each btrfs command with sudo. Set by acquire_root() for the per-command fallback.
 USE_SUDO = os.geteuid() != 0
@@ -1661,7 +1671,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             ours = started + adopted
             running = {fs['mounts'][0] for fs in status.running} | held_scrubs(ours, status, since, ours)
             unconfirmed.clear()
-            screen.show(status_table(status.rows), status.notes)
+            screen.show_status(status)
             # A scrub just started may not show as running yet: wait out the lockout before trusting the count.
             locked = last_start is not None and time.monotonic() - last_start <= args.scrub_command_lockout
             if queue and len(running) < max_running and not locked:
@@ -1676,7 +1686,7 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
     skipped, changed = recheck_skipped(skipped_filesystems, skipped)
     if changed:
         status = merge_status(kept, skipped)
-        screen.show(status_table(status.rows), status.notes)
+        screen.show_status(status)
     mounts = [fs['mounts'][0] for fs in filesystems]
     unrecorded = [m for m in started if m in status.scrubs and (
         status.scrubs[m]["scrub_status"] == "Never" or status.scrubs[m]["scrub_time"] == before[m]["scrub_time"] != "N/A")]
@@ -1725,13 +1735,13 @@ def watch_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
         while True:
             seen_running.update(fs['mounts'][0] for fs in status.running)
             held = held_scrubs(mounts, status, since, seen_running)
-            screen.show(status_table(status.rows), status.notes)
+            screen.show_status(status)
             if not status.running and not held:
                 # The filesystems -d skipped are checked again: the run may have lasted hours.
                 skipped, changed = recheck_skipped(skipped_filesystems, skipped)
                 if changed:
                     status = merge_status(kept, skipped)
-                    screen.show(status_table(status.rows), status.notes)
+                    screen.show_status(status)
                 return exit_code(status.problems, status.failures)
             time.sleep(args.interval)
             kept = build_status(poll_filesystems(filesystems))
@@ -1882,7 +1892,7 @@ def run_on(filesystems, args, screen):
     skipped_status = check_skipped(skipped)
     if not filesystems:
         if skipped_status is not None:
-            screen.show(status_table(skipped_status.rows), skipped_status.notes)
+            screen.show_status(skipped_status)
             return exit_code(skipped_status.problems, skipped_status.failures)
         screen.flush()
         print(f"{GREEN}Every matching filesystem was scrubbed within the last "
@@ -1895,7 +1905,7 @@ def run_on(filesystems, args, screen):
         return watch_filesystems(filesystems, args, screen, skipped_status, skipped)
 
     status = merge_status(reread_unclear(filesystems, build_status(poll_filesystems(filesystems))), skipped_status)
-    screen.show(status_table(status.rows), status.notes)
+    screen.show_status(status)
     return exit_code(status.problems, status.failures)
 
 if __name__ == "__main__":
