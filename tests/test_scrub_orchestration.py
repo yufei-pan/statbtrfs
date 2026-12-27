@@ -184,7 +184,9 @@ deadline = time.time() + 20
 while time.time() < deadline and 'where' not in open(sys.argv[4]).read():
     time.sleep(0.05)
 print('leader sid=%d pgid=%d start=%d %s' % (os.getsid(0), os.getpgrp(), code, output), flush=True)
-time.sleep(60)  # until the terminal hangs up
+# until the terminal hangs up; in short sleeps, as Python notes a signal that comes just before a sleep only after it (27 of 1,500)
+while time.time() < deadline + 60:
+    time.sleep(0.05)
 """
 
 
@@ -207,7 +209,9 @@ def test_a_scrub_started_in_the_terminals_session_gets_neither_its_ctrl_c_nor_it
         assert said[:4] == ["leader", f"sid={leader.pid}", f"pgid={leader.pid}", "start=0"], leader.stderr.read()
         assert said[4:] == ["started"]
         os.write(master, b"\x03")  # Ctrl-C: SIGINT to the terminal's foreground group, the leader's
-        time.sleep(0.5)
+        deadline = time.time() + 30
+        while time.time() < deadline and not (tmp_path / "scrub.sigint").exists():
+            time.sleep(0.05)
     finally:
         os.close(master)  # the terminal hangs up: SIGHUP to the leader, which dies of it
         leader.wait(timeout=30)
