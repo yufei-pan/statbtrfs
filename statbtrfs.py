@@ -358,6 +358,8 @@ def one_line(text):
 
 CLEAR_SCREEN = "\033[H\033[J"
 EVENT_LINES = 10
+# mssh -T, and a script that calls mssh's functions, stop a command that prints nothing for 50 s, and count down on the screen from 25
+QUIET_SECONDS = 20
 
 class Screen:
     """Prints status tables. With redraw (-s on a terminal) each table replaces the previous one and
@@ -367,6 +369,7 @@ class Screen:
         self.redraw = redraw
         self.events = []
         self.steady = None  # of the last Status shown (show_status)
+        self.shown = 0  # when
 
     def event(self, message):
         message = one_line(message)
@@ -391,11 +394,13 @@ class Screen:
 
     def show_status(self, status):
         """show() of a Status. -s and -w look every -i seconds for hours, and without redraw (a log, cron's mail) a table is written
-        only where something changed since the last but the figures of a scrub on its way."""
+        only where something changed since the last but the figures of a scrub on its way, or it is QUIET_SECONDS old."""
         steady = [[cell for name, cell in zip(TABLE_HEADER, row) if name not in ("FS Used", "scrub_rate", "scrubbed_data")]
                   for row in status.rows] + status.notes
-        if self.redraw or steady != self.steady:
+        now = time.monotonic()
+        if self.redraw or steady != self.steady or now - self.shown >= QUIET_SECONDS:
             self.show(status_table(status.rows), status.notes)
+            self.shown = now
         self.steady = steady
 
 # Prefix each btrfs command with sudo. Set by acquire_root() for the per-command fallback.
@@ -918,7 +923,7 @@ def discover_filesystems(mounts):
     for device, found in by_device.items():
         points = [mount.point for mount in found if not mount.hidden]
         uuid = next((info[0] for info in map(kernel_fs_info, points) if info), None)
-        # A pattern may name a covered one: it means this filesystem, unless its path leads to another btrfs, which it means then.
+        # A pattern may name a covered one: it means this filesystem, unless another btrfs is mounted at that very path, which it means then.
         covered = unique(mount.point for mount in found if mount.hidden and not (points and mount.point in leading))
         filesystems.append({'device': device, 'uuid': uuid, 'source': found[0].source, 'hidden': not points,
                             'mounts': points + covered})

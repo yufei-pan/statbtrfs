@@ -59,29 +59,33 @@ Known limitations (see docs/limitations.md):
     `/mnt/pool1/`, with the slash at its end, does not.
 
 Upgrading to 0.56 from 0.55:
-  Look at your cron jobs and scripts first: these change an exit code, or what a script reads.
+  Look at your cron jobs and scripts first: these change what a log holds, or an exit code.
+  - -s and -w write a table to a pipe or a file (a log, `| tee`, cron's mail) where something changed since the last one (a scrub
+    starts or ends, an error count goes up, a note comes or goes), else every 20 seconds: `mssh -T` stops a command that prints
+    nothing for 50. 0.55 wrote one at every look, about 1 MB an hour. On a terminal nothing changes.
   - A btrfs that no path leads to, because another mount lies over it or over a folder above it, is named, "Not checked: another
     mount hides /mnt/pool (the btrfs on /dev/sdb1).", and the exit code is 2 (1 beside a problem) until the mount over it is
-    gone. Where a btrfs lay over it, 0.55 showed that one in its place, exit 0.
+    gone. Where a btrfs lay over it, 0.55 showed that one in its place, exit 0; under anything else it said "Could not fetch
+    complete info", exit 2.
   - A filesystem that btrfs forced read-only after an error, and somebody then remounted read-only, is a problem, exit 1, where
     statbtrfs can open one of its mounts, and -s does not scrub it. 0.55 read it as healthy. The note's words are new:
     "read-only, and takes no writes".
   - Output that can't be written (a full disk under the log) is said on stderr, exit 2 (1 beside a problem), and -s starts all
     its scrubs. 0.55 ended in a traceback, exit 1 or 120, after the first.
   - -d no longer skips a filesystem whose last scrub is dated more than a day in the future (the clock was wrong when it ran).
-  - -s and -w write a table to a pipe or a file (a log, `| tee`, cron's mail) only where something changed since the last one: a
-    scrub starts or ends, an error count goes up, a note comes or goes. A change of FS Used, scrub_rate or scrubbed_data alone
-    writes none. 0.55 wrote one at every look, about 1 MB an hour. On a terminal nothing changes.
-  - The note "no longer mounted", for a filesystem that goes while -s or -w runs, now ends ", or hidden by another mount".
+  - Mounts of one filesystem that do not open for the user are one filesystem, as open ones are: no second row or scrub. Behind
+    a sudoers rule that lists mount paths, the first by name must then be listed, or the filesystem is skipped whole, with no
+    scrub (0.55 read and scrubbed it through a listed one).
+  - The note "no longer mounted", for a filesystem that goes while -s or -w runs, now reads "no longer mounted, or hidden by
+    another mount".
   Healthy now, and not in 0.55:
-  - A filesystem with a mount that another one covers: it is read and scrubbed through a mount that leads to it, also where a
-    pattern names the covered one.
+  - A filesystem with a mount that another one covers: it is read and scrubbed through a mount that leads to it. A pattern that
+    names the covered path takes it too, unless another btrfs lies there: the path means that one.
   - A filesystem of which a single file is mounted (/etc/machine-id), where that name comes before those of its folders.
   - One with a name that stdout has no code for (/mnt/données under cron on Python 3.6: a traceback, exit 1): it shows
     escaped, /mnt/donn\udcc3\udca9es.
   Also:
   - "continue it with `btrfs scrub resume <mount>`" names a mount that is still there.
-  - Mounts of one filesystem that do not open for the user are always one row, also where sudo refuses btrfs for some of them.
   - The embedded multiCMD is now 1.86. It runs whenever the installed multiCMD is older than 1.86, missing, or fails to
     import. Reports and exit codes do not change.
 

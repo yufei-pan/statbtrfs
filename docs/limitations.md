@@ -31,7 +31,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   so that a password sudo can start it), so such a sudo refuses it as well: "Could not start scrub on <mount>:
   sudo: a password is required", exit 2 (0.46 started that scrub and then could not read its status, exit 2 too).
   Also, from reading, not measured, one case with no terminal after all: with such a sudo (or an askpass helper),
-  where the first btrfs mount by name cannot be shown (a sudo rule that lists mount paths and leaves that one out),
+  where the first btrfs mount by name that leads to a btrfs cannot be shown (a sudo rule that lists mount paths and leaves that one out),
   the deciding plain sudo fails and every command runs as `sudo -n` and is refused, exit 2, where 0.46 failed only
   that mount.
 - Why: telling "would ask" from "would not" takes running sudo without `-n`: on a terminal that is 0.45's hang (a

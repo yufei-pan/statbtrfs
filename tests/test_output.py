@@ -415,7 +415,8 @@ def test_scrub_appends_when_not_a_terminal(monkeypatch, capsys):
 @pytest.mark.parametrize("argv", [["-w", "-i", "1"], ["-s", "-i", "1", "--scrub-command-lockout", "0"]], ids=["watch", "scrub"])
 @pytest.mark.parametrize("is_tty", [False, True], ids=["log", "terminal"])
 def test_a_log_gets_a_table_where_something_changed_not_at_every_look(monkeypatch, capsys, argv, is_tty):
-    # 40 looks at a scrub on its way: up to 0.55 a log, or cron's mail, got 40 tables, about 1 MB an hour at the default -i 2.
+    # 41 looks, a second apart, at a scrub on its way: up to 0.55 a log, or cron's mail, got 40 tables, about 1 MB an hour at the
+    # default -i 2. One every 20 s stays: `mssh -T` stops a command that prints nothing for 50 s, and its other pools were not scrubbed.
     running = [[line.replace("40.00GiB", f"{look}.00GiB").replace("20.00MiB/s", f"{look}.50MiB/s") for line in SCRUB_RUNNING]
                for look in range(1, 41)]
     before = [None] if "-s" in argv else []  # -s reads the record before it starts
@@ -431,7 +432,7 @@ def test_a_log_gets_a_table_where_something_changed_not_at_every_look(monkeypatc
     if is_tty:
         assert states.count("running") >= 40 and [row[11] for row in rows][:3] == ["1.00GiB", "2.00GiB", "3.00GiB"]
     else:
-        assert states == ["running", "finished"]
+        assert states == ["running"] * 3 + ["finished"] and [row[11] for row in rows][:2] == ["1.00GiB", "21.00GiB"]
 
 
 @pytest.mark.parametrize("column, cell, written", [
@@ -440,6 +441,7 @@ def test_a_log_gets_a_table_where_something_changed_not_at_every_look(monkeypatc
     ("error_summary", "csum=1", 2), ("Mount", "forced read-only: /mnt/a", 2),
 ])
 def test_a_table_is_written_to_a_log_again_for_anything_but_the_progress(monkeypatch, capsys, column, cell, written):
+    monkeypatch.setattr(statbtrfs.time, "monotonic", lambda: 1_000_000.0)
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: "TABLE")
     screen = statbtrfs.Screen(redraw=False)
     row = ["0"] * len(statbtrfs.TABLE_HEADER)

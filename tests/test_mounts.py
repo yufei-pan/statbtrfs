@@ -137,8 +137,8 @@ def test_a_mount_point_longer_than_the_kernel_opens_leads_nowhere():
     # PATH_MAX: 4096 bytes with the end. The table lists longer ones; walked folder by folder, 400,000 folders took 28 s.
     points = ["/a" * 2047 + "b", "/\u00e9" * 1365, "/a" * 2048, "/\u00e9" * 1366]
     assert [len(point.encode()) for point in points] == [4095, 4095, 4096, 4098]
-    lines = [mountinfo_line(point, n=n) for n, point in enumerate(points, 40)]
-    assert [mount.hidden for mount in statbtrfs.parse_mountinfo(lines)] == [False, False, True, True]
+    # Each in a table of its own: one that lies in another would be hidden by that.
+    assert [statbtrfs.parse_mountinfo([mountinfo_line(point)])[0].hidden for point in points] == [False, False, True, True]
 
 
 # --- what the operator sees -------------------------------------------------------
