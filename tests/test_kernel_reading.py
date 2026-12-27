@@ -381,12 +381,12 @@ def test_the_kernel_is_asked_with_its_own_numbers(monkeypatch, tmp_path):
         "FS_INFO", "DEV_INFO", "DEV_INFO", "GET_DEV_STATS", "DEV_INFO", "GET_DEV_STATS", "SPACE_INFO", "SPACE_INFO"]
 
 
-def test_start_sync_is_answered_by_its_own_number(monkeypatch, tmp_path):
-    # The forced read-only check (0.43) asks BTRFS_IOC_START_SYNC on an open mount: success, or EROFS as btrfs gives
+def test_sync_is_answered_by_its_own_number(monkeypatch, tmp_path):
+    # The forced read-only check (0.43) asks BTRFS_IOC_SYNC on an open mount: success, or EROFS as btrfs gives
     # for a filesystem in its error state; the fake answers it by its number, as it does the reading's four calls.
     kernel = FakeKernel({"/mnt/a": FSID}, {FSID: RAID1}).install(monkeypatch, tmp_path)
-    assert statbtrfs.BTRFS_IOC_START_SYNC == IOC["START_SYNC"]
-    assert statbtrfs.start_sync_errno("/mnt/a") == 0
-    kernel.fails["START_SYNC"] = errno.EROFS
-    assert statbtrfs.start_sync_errno("/mnt/a") == errno.EROFS
-    assert [name for _mount, name, _devid in kernel.calls] == ["START_SYNC", "START_SYNC"]
+    assert statbtrfs.BTRFS_IOC_SYNC == IOC["SYNC"]
+    assert statbtrfs.sync_errno("/mnt/a") == 0
+    kernel.fails["SYNC"] = errno.EROFS
+    assert statbtrfs.sync_errno("/mnt/a") == errno.EROFS
+    assert [name for _mount, name, _devid in kernel.calls] == ["SYNC", "SYNC"]

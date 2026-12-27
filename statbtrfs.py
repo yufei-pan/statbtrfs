@@ -617,25 +617,24 @@ def first_btrfs_mount():
     """The first mount point that leads to a btrfs, or None."""
     return next((mount.point for mount in find_btrfs_mounts() if not mount.hidden), None)
 
-# A mount that is read-write on a read-only filesystem is forced only if btrfs says so: `mount -o remount,ro` of
-# one mount of several leaves the others looking the same in mountinfo. BTRFS_IOC_START_SYNC (_IOR(0x94, 24, __u64))
-# starts a commit of the running transaction without waiting for it. A filesystem in btrfs's error state refuses
-# every transaction with EROFS (join_transaction, v3.10 and master); a filesystem read-only by a remount has no
-# transaction to commit and returns success. Measured on EL7 (3.10.0-1160.119.1): forced EROFS; a mount beside a remount,
-# and `-o ro`, success. Decided by the errno only. Never asked of a filesystem that only reads mounted read-only: from
-# kernel 6.5 on the call first deletes the inodes a crash left orphaned (btrfs_orphan_cleanup, which does not look whether
-# the filesystem is read-only; from the source, v6.5 to v6.12), so there it would write to one mounted `-o ro`.
-BTRFS_IOC_START_SYNC = 0x80089418
-UNTOLD = "untold"  # a forced-state value: a candidate that the ioctl could not tell about
+# A filesystem that is read-only is forced only if btrfs says so. mountinfo does not tell: a mount that is read-write on it looks
+# forced, but `mount -o remount,ro` of one mount of several leaves the others so; and a forced one that is then remounted
+# read-only (which btrfs accepts) looks like one mounted `-o ro`. BTRFS_IOC_SYNC (_IO(0x94, 8)) tells: a filesystem in btrfs's
+# error state answers EROFS (btrfs_start_delalloc_roots, its first step), any other that is read-only has nothing to write and
+# answers 0, with nothing written. From the source of EL7's 3.10.0-1160.119.1 and of v3.14 to v6.17; a kernel before
+# those has another answer. Not BTRFS_IOC_START_SYNC, asked up to 0.55 where a mount is read-write: it tells the
+# same, but from v6.5 on it first deletes the inodes that a crash left orphaned, read-only or not.
+BTRFS_IOC_SYNC = 0x9408
+UNTOLD = "untold"  # a forced-state value: it looks forced, and the ioctl could not tell
 
-def start_sync_errno(mount):
-    """0 if BTRFS_IOC_START_SYNC on mount succeeds, else its errno (that of open() if mount can't be opened)."""
+def sync_errno(mount):
+    """0 if BTRFS_IOC_SYNC on mount succeeds, else its errno (that of open() if mount can't be opened)."""
     try:
         fd = os.open(mount, os.O_RDONLY | os.O_DIRECTORY)
     except OSError as e:
         return e.errno or errno.EIO
     try:
-        fcntl.ioctl(fd, BTRFS_IOC_START_SYNC, bytearray(8))
+        fcntl.ioctl(fd, BTRFS_IOC_SYNC)
         return 0
     except OSError as e:
         return e.errno or errno.EIO
@@ -643,18 +642,19 @@ def start_sync_errno(mount):
         os.close(fd)
 
 def forced_state(mounted):
-    """Whether filesystem mounted (still_mounted) is forced read-only: True, False, or UNTOLD. The ioctl answers for the whole
-    filesystem, so the first definite answer decides (a mount may not open for this user: a mode 700 root gives EACCES while
-    another mount answers)."""
-    if not (mounted['read_only'] and mounted['rw']):
+    """Whether btrfs forced filesystem mounted (still_mounted) read-only: True, False, or UNTOLD. Asked only of one that is
+    read-only: on any other the call writes what is dirty. It answers for the whole filesystem, so the first definite answer
+    decides (a mount may not open for this user: a mode 700 root gives EACCES while another mount answers). Where none answers,
+    one with a read-write mount looks forced: UNTOLD."""
+    if not mounted['read_only']:
         return False
     for mount in mounted['mounts']:
-        error = start_sync_errno(mount)
+        error = sync_errno(mount)
         if error == errno.EROFS:
             return True
         if error == 0:
             return False
-    return UNTOLD
+    return UNTOLD if mounted['rw'] else False
 
 # btrfs-progs 4.9.1's `btrfs filesystem show` calls a device missing only when the path the kernel remembers for it does
 # not open, so a device btrfs does not have, at a path that still opens, is shown present: a device wiped while
@@ -1389,9 +1389,9 @@ def build_status(polled):
         # Whether it was forced read-only does not depend on the reading: apply it to every filesystem.
         if forced is True:
             problems.append(first)
-            notes.append(f"{RED}{mounts}: read-only, though mounted read-write, so it takes no writes: btrfs does this "
-                         f"after an error (\"forced readonly\" in `dmesg`). Once the cause is fixed, unmount and mount "
-                         f"it again, or reboot: btrfs refuses a remount read-write after an error.{RESET}")
+            notes.append(f"{RED}{mounts}: read-only, and takes no writes: btrfs forced it so after an error (\"forced "
+                         f"readonly\" in `dmesg`). Once the cause is fixed, unmount and mount it again, or reboot: "
+                         f"btrfs refuses a remount read-write after an error.{RESET}")
         elif forced == UNTOLD:
             untold.append(mounts)
             failures.append(first)

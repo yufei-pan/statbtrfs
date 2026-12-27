@@ -103,7 +103,7 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   per-command `sudo` fallback, with the mount point's directory closed to them), and that filesystem reads read-only in
   /proc/self/mountinfo as a forced one would: its row says statbtrfs could not tell whether the kernel forced it read-only, and
   the exit code is 2.
-- Why: the forced state is told apart from an `-o ro` mount only by BTRFS_IOC_START_SYNC on an open mount, which needs a
+- Why: the forced state is told apart from an `-o ro` mount only by BTRFS_IOC_SYNC on an open mount, which needs a
   descriptor of statbtrfs's own; running that call through sudo would take a second process and code path for a rare setup. Running
   statbtrfs as root avoids it.
 - Revisit when: an operator hits it on a setup where statbtrfs can't run as root.
@@ -139,16 +139,6 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the disk about the path.
 - Approved: chief's decision C1360, 2026-12-25, not the user's words. To undo, the user says: "a path that is not mounted
   must never take a neighbour".
-
-### A filesystem that btrfs forced read-only and somebody then remounted read-only reads healthy
-- Kind: deferred
-- What the operator sees: btrfs forced a filesystem read-only after an error, and somebody then ran `mount -o remount,ro`
-  on every mount of it: no "forced read-only", and exit 0 where no error counter went up; -s scrubs it. As in 0.54.
-- Why: /proc/self/mountinfo then reads as for one mounted `-o ro`. BTRFS_IOC_START_SYNC tells the two apart (measured on EL7
-  and 6.1), but from kernel 6.5 on it first deletes the inodes a crash left orphaned, also on a filesystem mounted `-o ro`
-  (from the source): a check must not write to a filesystem mounted read-only.
-- Revisit when: the next version. BTRFS_IOC_SYNC answers a forced filesystem with EROFS too and deletes nothing (from the
-  source of 6.12); measure it first on EL7, whose kernel may not pass the answer on, and on a current kernel.
 
 ### The advice to resume a scrub can name a mount point that is gone
 - Kind: deferred
