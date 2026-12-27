@@ -361,8 +361,8 @@ def test_reexec_passes_the_color_decision_on(monkeypatch):
 # --- buffering ------------------------------------------------------------------
 
 def test_print_flushes_every_line():
-    assert isinstance(statbtrfs.print, functools.partial)
-    assert statbtrfs.print.keywords == {"flush": True}
+    assert isinstance(statbtrfs._print, functools.partial)
+    assert statbtrfs._print.keywords == {"flush": True}
 
 
 # --- redraw ---------------------------------------------------------------------

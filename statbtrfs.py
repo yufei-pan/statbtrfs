@@ -308,7 +308,18 @@ version='0.55'
 __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
-print = functools.partial(print, flush=True)
+_print = functools.partial(print, flush=True)
+_unwritten = []  # why output could not be written
+
+def print(*args):
+    """The builtin, flushed. One that fails (the disk under the log is full) does not end the run, as -s has scrubs to start: main()
+    says so at the end. A reader that went away ends it."""
+    try:
+        _print(*args)
+    except BrokenPipeError:
+        raise
+    except OSError as e:
+        _unwritten.append(e)
 
 EXIT_OK = 0        # healthy
 EXIT_PROBLEMS = 1  # device errors, scrub errors, missing devices, or a filesystem forced read-only after an error
@@ -338,10 +349,12 @@ _COLOR_RX = re.compile('(' + '|'.join(map(re.escape, _ANSI_COLORS)) + ')')
 
 def one_line(text):
     """text as it is printed: a message, a note or a cell, on one line. A mount point may hold any byte but a zero: each
-    character that is not printable (a line break, one that is not UTF-8) is written as \\n, \\x1b or \\udcff. The colours
-    stay."""
-    return ''.join(part if i % 2 else ''.join(c if c.isprintable() else c.encode('unicode_escape').decode() for c in part)
+    character that is not printable (a line break, one that is not UTF-8), or that stdout has no code for (any but ASCII
+    under cron on Python 3.6), is written as \\n, \\x1b or \\udcff. The colours stay."""
+    text = ''.join(part if i % 2 else ''.join(c if c.isprintable() else c.encode('unicode_escape').decode() for c in part)
                    for i, part in enumerate(_COLOR_RX.split(text)))
+    encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+    return text.encode(encoding, 'backslashreplace').decode(encoding)
 
 CLEAR_SCREEN = "\033[H\033[J"
 EVENT_LINES = 10
@@ -1832,19 +1845,28 @@ def main():
     # Where the program that started statbtrfs ignores SIGCHLD, so does statbtrfs, and the kernel drops each command's exit
     # status: all of them would count as ones that worked.
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    del _unwritten[:]
     try:
-        return run()
+        code = run()
     except KeyboardInterrupt:  # outside -s / -w, whose own handlers catch first
         return EXIT_INTERRUPTED
     except BrokenPipeError:
-        # The reader went away (e.g. `statbtrfs | head`). Point stdout at devnull so the
-        # interpreter's exit-time flush doesn't raise a second BrokenPipeError.
+        code = EXIT_PIPE_CLOSED  # the reader went away (e.g. `statbtrfs | head`)
+    else:
+        if not _unwritten:
+            return code
+        code = code or EXIT_FAILURE
         try:
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
-        except (OSError, ValueError):
+            _print(f"statbtrfs: not all of the output could be written: {_unwritten[0]}", file=sys.stderr)
+        except OSError:  # 2>&1 onto the same full disk
             pass
-        return EXIT_PIPE_CLOSED
+    # Point both at devnull so the interpreter's exit-time flush doesn't raise a second error.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+        except (AttributeError, OSError, ValueError):  # closed, or none
+            pass
+    return code
 
 def run():
     parser = build_parser()
