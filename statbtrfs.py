@@ -776,7 +776,8 @@ def read_kernel_devices(fs):
 #   show_said, stats_said  what the source said, for the note where the filesystem or its counters could not be read
 Reading = namedtuple('Reading', 'shown used paths missing counters no_counters failed counters_only answered '
                                 'show_said stats_said')
-NOT_MOUNTED = Reading(False, None, [], 0, {}, [], [], False, True, 'no longer mounted', None)  # see still_mounted()
+NOT_MOUNTED = Reading(False, None, [], 0, {}, [], [], False, True, 'no longer mounted, or hidden by another mount',
+                      None)  # see still_mounted()
 
 # Run as root, where a mount of the filesystem opens, a read asks the kernel what `btrfs filesystem show` and `btrfs
 # device stats` print, with the calls those two commands make themselves: no btrfs process that can abort (EL7's

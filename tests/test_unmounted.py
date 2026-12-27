@@ -79,7 +79,7 @@ def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left
 
 
 SCRUB = ["-s", "-m", "1", "-i", "1", "--scrub-command-lockout", "1"]
-GONE = "Could not fetch complete info for /mnt/usb: no longer mounted. Skipping..."
+GONE = "Could not fetch complete info for /mnt/usb: no longer mounted, or hidden by another mount. Skipping..."
 
 
 @pytest.mark.parametrize("argv", [["-w", "-i", "1"], SCRUB], ids=["watch", "scrub"])
@@ -105,8 +105,8 @@ def test_a_queued_scrub_of_a_filesystem_no_longer_mounted_starts_on_no_other(mon
     assert scrubbed == [("/mnt", OUTER)], out
     assert code == statbtrfs.EXIT_FAILURE, out
     assert [row[0] for row in rows] == ["/mnt"]
-    assert "Could not start scrub on /mnt/usb: no longer mounted" in out
-    assert "  /mnt/usb: failed to start: no longer mounted" in out
+    assert "Could not start scrub on /mnt/usb: no longer mounted, or hidden by another mount" in out
+    assert "  /mnt/usb: failed to start: no longer mounted, or hidden by another mount" in out
 
 
 @pytest.mark.parametrize("left", LEFT)
