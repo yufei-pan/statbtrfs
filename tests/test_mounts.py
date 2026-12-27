@@ -188,6 +188,8 @@ def _run(monkeypatch, capsys, tmp_path, lines, kernel, argv=()):
 @pytest.mark.parametrize("table", sorted(HIDDEN_POOL))
 def test_a_filesystem_that_another_mount_hides_is_not_healthy(monkeypatch, capsys, tmp_path, table):
     # Up to 0.55, with a btrfs over it: that one's row, and exit 0, however sick the one below.
+    if "/mnt/pool" not in OVER[table]:  # an open or a stat of it is of what lies over it, and can hang there
+        monkeypatch.setattr(statbtrfs.os.path, "isfile", lambda path: path == "/mnt/pool" and pytest.fail("asked " + path))
     kernel = {path: OTHER for path in ("/mnt", "/mnt/pool") if OVER[table]}  # /mnt/pool is a folder in it, or its mount point
     code, rows, out, _scrubbed, commands = _run(monkeypatch, capsys, tmp_path, [ROOT] + HIDDEN_POOL[table], kernel)
     assert code == statbtrfs.EXIT_FAILURE, out
@@ -223,6 +225,7 @@ def test_a_filesystem_is_read_through_the_mount_that_leads_to_it(monkeypatch, ca
     assert code == statbtrfs.EXIT_PROBLEMS and not any("Not checked" in line for line in out), out
     assert [(row[0], row[6]) for row in rows] == ([("/mnt/pool", "0")] if over == "btrfs" else []) + [("/srv/pool", "40")]
     assert commands[-1][-1] == "/srv/pool"
+    assert statbtrfs.first_btrfs_mount() == rows[0][0]
 
 
 @pytest.mark.parametrize("argv", [[], ["-s", "-i", "1", "--scrub-command-lockout", "0"]], ids=["table", "scrub"])

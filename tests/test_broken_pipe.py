@@ -100,6 +100,7 @@ def test_a_name_that_stdout_has_no_code_for_ends_no_run(tmp_path, environment, s
     assert asked == {"/mnt/données".encode()}  # btrfs gets the bytes themselves
 
 
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="Linux only")
 @pytest.mark.parametrize("both", [False, True], ids=["stdout", "stderr-too"])
 def test_a_full_disk_under_the_output_is_a_failed_check_not_a_problem_found(tmp_path, both):
     # Up to 0.55 a traceback and exit 1 or 120.

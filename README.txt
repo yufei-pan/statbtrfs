@@ -29,11 +29,11 @@ options:
   -V, --version         show program's version number and exit
 
 Exit status: 0 healthy; 1 problems found (device errors, scrub errors, missing devices, or a
-filesystem forced read-only after an error); 2 the check failed (no btrfs mount, or a pattern that matches
-none, an unreadable filesystem, a scrub status or device stats that could not be read, a scrub that did
-not complete or left no record, an unreadable /proc/self/mountinfo, or a filesystem that could not be
-asked whether it was forced read-only, no root); 130 interrupted; 141 the reader of stdout went away
-(| head).
+filesystem forced read-only after an error); 2 the check failed (no btrfs mount, a pattern that matches
+none, a btrfs that another mount hides, an unreadable filesystem, a scrub status or device stats that
+could not be read, a scrub that did not complete or left no record, an unreadable /proc/self/mountinfo, a
+filesystem that could not be asked whether it was forced read-only, output that could not be written, no
+root); 130 interrupted; 141 the reader of stdout went away (| head).
 
 Known limitations (see docs/limitations.md):
   - When each btrfs command has to run through sudo with a NOPASSWD rule, a btrfs that your PATH or an sbin folder has and
@@ -56,6 +56,31 @@ Known limitations (see docs/limitations.md):
     returns (0.52 took as long to print its table, but a signal ended it within seconds).
   - A full path that is not mounted is a pattern: `/mnt/pool1` then takes /mnt/pool10 in its place, exit 0, also with -s.
     `/mnt/pool1/`, with the slash at its end, does not.
+
+Upgrading to 0.56 from 0.55:
+  Look at your cron jobs and scripts first: these change an exit code, or what a script reads.
+  - A btrfs that no path leads to, because another mount lies over it or over a folder above it, is named, "Not checked: another
+    mount hides /mnt/pool (the btrfs on /dev/sdb1).", and the exit code is 2 (1 beside a problem) until the mount over it is
+    gone. Where a btrfs lay over it, 0.55 showed that one in its place, exit 0.
+  - A filesystem that btrfs forced read-only after an error, and somebody then remounted read-only, is a problem, exit 1, and -s
+    does not scrub it. 0.55 read it as healthy. The note's words are new: "read-only, and takes no writes".
+  - -s and -w write a table to a pipe or a file (a log, cron's mail) only where something changed since the last one: a scrub
+    starts or ends, an error count goes up, a note comes or goes. The progress of a scrub alone (FS Used, scrub_rate,
+    scrubbed_data) writes none. 0.55 wrote one at every look, about 1 MB an hour. On a terminal nothing changes.
+  - Output that can't be written (a full disk under the log) is said on stderr, exit 2 (1 beside a problem), and -s starts all
+    its scrubs. 0.55 ended in a traceback, exit 1 or 120, after the first.
+  - At a terminal, where sudo wants a password for btrfs and none for some other command, it asks for it once. 0.55 did not
+    ask, and exited 2.
+  - -d no longer skips a filesystem whose last scrub is dated more than a day in the future (the clock was wrong when it ran).
+  Healthy now, exit 2 on every run in 0.55:
+  - A filesystem with a mount that another one covers: it is read and scrubbed through a mount that leads to it.
+  - A filesystem of which a single file is mounted (/etc/machine-id), where that name comes before those of its folders.
+  - One with a name that stdout has no code for (/mnt/données under cron on Python 3.6: a traceback, exit 1): it shows as \xe9.
+  Also:
+  - "continue it with `btrfs scrub resume <mount>`" names a mount that is still there.
+  - Mounts of one filesystem that do not open for the user are always one row, also where sudo refuses btrfs for some of them.
+  - The embedded multiCMD is now 1.86. It runs whenever the installed multiCMD is older than 1.86, missing, or fails to
+    import. Reports and exit codes do not change.
 
 Upgrading to 0.55 from 0.54:
   Look at your cron jobs and scripts first: these change what a run selects, or its exit code.

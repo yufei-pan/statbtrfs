@@ -331,3 +331,8 @@ def test_a_parent_that_ignores_sigchld_hides_no_failed_command(tmp_path):
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
     assert "Could not start scrub on /nonexistent/a: ERROR: refused\n" in done.stdout, done.stdout + done.stderr
     assert "Started" not in done.stdout and done.returncode == statbtrfs.EXIT_FAILURE
+
+
+def test_the_readme_has_the_exit_codes_as_the_help_does():
+    with open(statbtrfs.__file__.replace("statbtrfs.py", "README.txt"), encoding="utf-8") as readme:
+        assert statbtrfs.build_parser().epilog in " ".join(readme.read().split())

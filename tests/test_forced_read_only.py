@@ -480,10 +480,3 @@ def test_a_forced_filesystem_whose_show_cannot_be_read_is_still_reported(monkeyp
     assert "/mnt/a: read-only, and takes no writes: btrfs forced it so after an error" in out
 
 
-def test_the_help_and_the_readme_list_the_exit_codes_of_0_43():
-    text = statbtrfs.build_parser().format_help().replace("\n", " ")
-    readme = open(statbtrfs.__file__.replace("statbtrfs.py", "README.txt"), encoding="utf-8").read().replace("\n", " ")
-    for words in ("forced read-only after an error", "an unreadable /proc/self/mountinfo, or a filesystem that could",
-                  "not be asked whether it was forced read-only"):
-        assert " ".join(text.split()).count(words) == 1
-        assert " ".join(readme.split()).count(words) >= 1

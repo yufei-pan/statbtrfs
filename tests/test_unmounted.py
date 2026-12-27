@@ -131,13 +131,17 @@ def test_the_advice_to_resume_a_scrub_names_a_mount_that_is_still_there(monkeypa
     assert advice[-1].endswith(" `btrfs scrub resume /mnt/usb2`."), out
 
 
-@pytest.mark.parametrize("number, held", [("0:51", ["/mnt/usb", "/mnt/usb2"]), ("0:52", ["/mnt/usb2"])], ids=["the-same", "another"])
+@pytest.mark.parametrize("usb, held", [
+    ([mountinfo_line("/mnt/usb", n=61, device="0:51")], ["/mnt/usb", "/mnt/usb2"]),
+    ([mountinfo_line("/mnt/usb", n=61, device="0:52")], ["/mnt/usb2"]),
+    ([mountinfo_line("/mnt/usb", n=61, device="0:51"), mountinfo_line("/mnt/usb", n=63, parent=61, fstype="xfs")], ["/mnt/usb2"]),
+], ids=["the-same", "another", "covered"])
 @pytest.mark.parametrize("uuid", [USB, None])
-def test_a_mount_the_kernel_cannot_be_asked_about_is_told_by_its_number(monkeypatch, number, held, uuid):
+def test_a_mount_the_kernel_cannot_be_asked_about_is_told_by_its_number(monkeypatch, usb, held, uuid):
     # Behind the per-command sudo fallback a sudoers rule can name the filesystem's first mount, closed to the user (conftest: the
     # kernel answers for no mount). Up to 0.55 any btrfs mounted there by then was taken for it.
     fs = {"uuid": uuid, "device": "0:51", "mounts": ["/mnt/usb", "/mnt/usb2"]}
-    install_mountinfo(monkeypatch, statbtrfs, [mountinfo_line("/mnt/usb", n=61, device=number), mountinfo_line("/mnt/usb2", n=62, device="0:51")])
+    install_mountinfo(monkeypatch, statbtrfs, usb + [mountinfo_line("/mnt/usb2", n=62, device="0:51")])
     assert statbtrfs.still_mounted(fs, statbtrfs.find_btrfs_mounts())["mounts"] == held
 
 
