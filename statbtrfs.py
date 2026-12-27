@@ -907,17 +907,20 @@ def discover_filesystems(mounts):
     """The filesystems of mounts (find_btrfs_mounts), by their first mount point: [{'device', 'uuid', 'source', 'mounts', 'hidden'}].
 
     Status and scrub are per filesystem, and the mounts of one (its subvolumes') share its number, whether or not they open for
-    this user. mounts: the mount points that lead to it, or where none does (hidden) all of them. uuid: the kernel's fsid, by
-    which still_mounted() knows it again; None where no mount opens."""
+    this user. mounts: its mount points, those that lead to it first; hidden: none does. uuid: the kernel's fsid, by which
+    still_mounted() knows it again; None where no mount opens."""
     by_device = {}
     for mount in mounts:
         by_device.setdefault(mount.device, []).append(mount)
+    leading = {mount.point for mount in mounts if not mount.hidden}
     filesystems = []
     for device, found in by_device.items():
         points = [mount.point for mount in found if not mount.hidden]
         uuid = next((info[0] for info in map(kernel_fs_info, points) if info), None)
+        # A pattern may name a covered one: it means this filesystem, unless its path leads to another btrfs, which it means then.
+        covered = unique(mount.point for mount in found if mount.hidden and not (points and mount.point in leading))
         filesystems.append({'device': device, 'uuid': uuid, 'source': found[0].source, 'hidden': not points,
-                            'mounts': points or unique(mount.point for mount in found)})
+                            'mounts': points + covered})
     # Stable order for the table and the scrub queue.
     return sorted(filesystems, key=lambda fs: fs['mounts'][0])
 

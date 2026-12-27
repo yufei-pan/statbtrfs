@@ -231,9 +231,28 @@ def test_a_filesystem_is_read_through_the_mount_that_leads_to_it(monkeypatch, ca
     kernel = dict({"/srv/pool": POOL}, **({"/mnt/pool": OTHER} if over == "btrfs" else {}))
     code, rows, out, _scrubbed, commands = _run(monkeypatch, capsys, tmp_path, lines, kernel)
     assert code == statbtrfs.EXIT_PROBLEMS and not any("Not checked" in line for line in out), out
-    assert [(row[0], row[6]) for row in rows] == ([("/mnt/pool", "0")] if over == "btrfs" else []) + [("/srv/pool", "40")]
+    assert [(row[0], row[6]) for row in rows] == (
+        [("/mnt/pool", "0"), ("/srv/pool", "40")] if over == "btrfs" else [("/srv/pool, /mnt/pool", "40")])
     assert commands[-1][-1] == "/srv/pool"
-    assert statbtrfs.first_btrfs_mount() == rows[0][0]
+    assert statbtrfs.first_btrfs_mount() == ("/mnt/pool" if over == "btrfs" else "/srv/pool")
+
+
+@pytest.mark.parametrize("scrub", [False, True], ids=["table", "scrub"])
+@pytest.mark.parametrize("over, pattern, found", [
+    ("xfs", "/mnt/pool", ["/srv/pool"]), ("xfs", "/mnt/pool/", ["/srv/pool"]), ("xfs", "/mnt/*", ["/mnt/pool2", "/srv/pool"]),
+    ("btrfs", "/mnt/pool", ["/mnt/pool"]),
+])
+def test_a_pattern_that_names_a_covered_mount_means_its_filesystem(monkeypatch, capsys, tmp_path, over, pattern, found, scrub):
+    # That one is at /srv/pool too. Were its covered name left out, /mnt/pool would be a pattern that /mnt/pool2 fits: exit 0, and
+    # -s would scrub that one. Under another btrfs the path means that btrfs.
+    lines = [ROOT, mountinfo_line("/mnt/pool", n=40, device="0:60"), mountinfo_line("/srv/pool", n=41, device="0:60"),
+             mountinfo_line("/mnt/pool2", n=42), mountinfo_line("/mnt/pool", n=43, parent=40, fstype=over)]
+    kernel = dict({"/srv/pool": POOL, "/mnt/pool2": OTHER}, **({"/mnt/pool": uuid_for(3)} if over == "btrfs" else {}))
+    argv = [pattern] + (["-s", "-i", "1", "--scrub-command-lockout", "0"] if scrub else [])
+    code, rows, out, scrubbed, _commands = _run(monkeypatch, capsys, tmp_path, lines, kernel, argv)
+    assert [row[0].split(", ")[0] for row in rows] == found, out
+    assert code == (statbtrfs.EXIT_PROBLEMS if "/srv/pool" in found else statbtrfs.EXIT_OK), out
+    assert scrubbed == (found if scrub else []), out
 
 
 @pytest.mark.parametrize("argv", [[], ["-s", "-i", "1", "--scrub-command-lockout", "0"]], ids=["table", "scrub"])

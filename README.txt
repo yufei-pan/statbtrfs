@@ -71,7 +71,8 @@ Upgrading to 0.56 from 0.55:
     its scrubs. 0.55 ended in a traceback, exit 1 or 120, after the first.
   - -d no longer skips a filesystem whose last scrub is dated more than a day in the future (the clock was wrong when it ran).
   Healthy now, exit 2 on every run in 0.55:
-  - A filesystem with a mount that another one covers: it is read and scrubbed through a mount that leads to it.
+  - A filesystem with a mount that another one covers: it is read and scrubbed through a mount that leads to it, also where a
+    pattern names the covered one.
   - A filesystem of which a single file is mounted (/etc/machine-id), where that name comes before those of its folders.
   - One with a name that stdout has no code for (/mnt/données under cron on Python 3.6: a traceback, exit 1): it shows as \xe9.
   Also:
