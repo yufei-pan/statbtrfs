@@ -48,9 +48,10 @@ Known limitations (see docs/limitations.md):
     (on sudo 1.9.9 one a command); its defaults lock an account at three within 15 minutes. NOPASSWD for all of btrfs
     (the path that `command -v btrfs` gives as root, no arguments), or running statbtrfs as root, avoids it.
   - Behind the per-command sudo fallback, a sudoers rule for btrfs that lists mount paths must list each filesystem's
-    first mount by name (the one statbtrfs reads it through; for -s also its first mount that is not read-only, the
-    one it scrubs through), or all its mounts: otherwise that filesystem is skipped ("Could not fetch complete info",
-    with sudo's refusal) and exit 2. A rule for `btrfs` with any path, or running statbtrfs as root, avoids it.
+    first mount by name that is a folder with nothing mounted over it (the one statbtrfs reads it through; for -s also its
+    first mount that is not read-only, the one it scrubs through), or all its mounts: otherwise that filesystem is skipped
+    ("Could not fetch complete info", with sudo's refusal) and exit 2. A rule for `btrfs` with any path, or running
+    statbtrfs as root, avoids it.
   - Run as root, while a disk's SCSI host is in error recovery (a failing disk, a lost path), a read waits in
     statbtrfs's own open of that disk's node, and Ctrl-C, SIGTERM or `timeout -k` take effect only when the open
     returns (0.52 took as long to print its table, but a signal ended it within seconds).

@@ -80,16 +80,18 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
 ### A sudoers rule that lists mount paths must list each filesystem's first mount by name
 - Kind: known limitation
 - What the operator sees: run as a user (not root) through the per-command sudo fallback, with a sudoers rule for
-  btrfs that lists mount paths, a filesystem with several mounts whose first mount by name (the one statbtrfs reads
-  it through, and scrubs it through unless that mount is read-only) is not in the rule is skipped whole. With a rule
-  for /mnt/pool only, and the same filesystem also at /mnt/backup (measured with sudo 1.9.16): `statbtrfs pool` says
+  btrfs that lists mount paths, a filesystem with several mounts whose first mount by name that is a folder with
+  nothing mounted over it (the one statbtrfs reads it through, and scrubs it through unless that mount is read-only)
+  is not in the rule is skipped whole. With a rule for /mnt/pool only, and the same filesystem also at /mnt/backup
+  (measured with sudo 1.9.16): `statbtrfs pool` says
   "Could not fetch complete info for /mnt/backup, /mnt/pool: sudo: a password is required. Skipping...", no row,
   exit 2; `statbtrfs -s pool` says "Could not start scrub on /mnt/backup", no scrub, exit 2. 0.51 read and scrubbed
   it through the listed mount (a row, exit 0; with no pattern a row and a note for the other mount, exit 2), as it
   asked `filesystem show` for each mount and a refused one stayed a filesystem of its own. Where the listed mount is
   the first by name, 0.52 and later are better: exit 0 where 0.51 exited 2.
-- Workaround: list each filesystem's first mount by name (for `-s` also its first mount that is not read-only), or
-  all its mounts, in the rule; or let the rule allow `btrfs` with any path; or run statbtrfs as root.
+- Workaround: list each filesystem's first mount by name that is a folder with nothing mounted over it (for `-s` also
+  its first mount that is not read-only), or all its mounts, in the rule; or let the rule allow `btrfs` with any path;
+  or run statbtrfs as root.
 - Why: the kernel tells which mounts are of one filesystem, so a refused mount can no longer be told
   apart from the rest by a refused show; learning which mount sudo allows would take a sudo command for each mount at
   the start (the part 0.52 removes), or another try after a refusal, which can count another failed login with
