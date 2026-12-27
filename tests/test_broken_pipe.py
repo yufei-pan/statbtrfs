@@ -126,4 +126,5 @@ def test_a_full_disk_under_the_log_leaves_no_filesystem_unscrubbed(monkeypatch, 
     assert statbtrfs.main() == statbtrfs.EXIT_FAILURE
     assert [mount for mount, _ in fake.started] == ["/mnt/a", "/mnt/b", "/mnt/c"]
     assert set(fake.state.values()) == {"finished"}
-    assert "not all of the output could be written" in capsys.readouterr().err
+    assert "not all of the output could be written: [Errno 28] No space left on device\n" in capsys.readouterr().err
+    assert [type(why) for why in statbtrfs._unwritten] == [str]  # not each error: its traceback held the table of its look

@@ -309,7 +309,7 @@ __version__ = version
 
 # -s runs for hours, often into a log: don't let output sit in a buffer.
 _print = functools.partial(print, flush=True)
-_unwritten = []  # why output could not be written
+_unwritten = []  # why output could not be written, the last time
 
 def print(*args):
     """The builtin, flushed. One that fails (the disk under the log is full) does not end the run, as -s has scrubs to start: main()
@@ -319,7 +319,7 @@ def print(*args):
     except BrokenPipeError:
         raise
     except OSError as e:
-        _unwritten.append(e)
+        _unwritten[:] = [str(e)]  # not e: its traceback holds the table, at every look for hours
 
 EXIT_OK = 0        # healthy
 EXIT_PROBLEMS = 1  # device errors, scrub errors, missing devices, or a filesystem forced read-only after an error
