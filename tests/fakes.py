@@ -296,14 +296,17 @@ SCRUB_TIME_BASIC = "Thu May  2 09:56:55 2024"
 SCRUB_TIME_ISO = "2024-05-02 09:56:55"
 
 
-def mountinfo_line(mount, mount_options="rw,relatime", super_options="rw,space_cache", n=40):
-    """A /proc/self/mountinfo line for a btrfs mount: its own options, then (after " - ") its filesystem's."""
-    return f"{n} 1 0:{n} / {mount} {mount_options} shared:{n} - btrfs /dev/mapper/x {super_options},subvolid=5,subvol=/"
+def mountinfo_line(mount, mount_options="rw,relatime", super_options="rw,space_cache", n=40, device=None, parent=1, fstype="btrfs",
+                   source="/dev/mapper/x"):
+    """A /proc/self/mountinfo line for a mount: its own options, then (after " - ") its filesystem's. n: the id of the mount;
+    parent: that of the mount it lies in; device: the number of its filesystem, "0:<n>" unless given."""
+    return (f"{n} {parent} {device or f'0:{n}'} / {mount} {mount_options} shared:{n} - {fstype} {source} {super_options},"
+            f"subvolid=5,subvol=/")
 
 
 def install_mountinfo(monkeypatch, module, lines):
-    """Serve ``lines`` as the contents of /proc/self/mountinfo (None: it can't be read)."""
-    monkeypatch.setattr(module, "read_mountinfo", lambda path=None: None if lines is None else list(lines))
+    """Serve ``lines`` as the contents of /proc/self/mountinfo."""
+    monkeypatch.setattr(module, "read_mountinfo", lambda path=None: list(lines))
 
 
 def uuid_for(n):
@@ -373,13 +376,21 @@ class CommandMap:
 
 
 def install_mounts(monkeypatch, module, lines):
-    """Serve ``lines`` as the contents of /proc/self/mounts."""
-    monkeypatch.setattr(module, "read_proc_mounts", lambda: list(lines))
+    """Serve the mounts that ``lines`` of /proc/self/mounts describe, as /proc/self/mountinfo lists them: a source is one
+    filesystem, and what is not mounted on / lies in it."""
+    devices, table = {}, []
+    for n, line in enumerate(lines, 40):
+        source, mount, fstype, options = line.split(" ")[:4]
+        device = devices.setdefault(source, f"0:{n}")
+        table.append(mountinfo_line(mount, options, options, 1 if mount == "/" else n, device, 0 if mount == "/" else 1, fstype, source))
+    install_mountinfo(monkeypatch, module, table)
 
 
 def install_status(monkeypatch, module, per_mount):
-    """Serve /proc/self/mounts plus show/stats/scrub status output: {mount: (show, stats, scrub)}."""
-    install_mounts(monkeypatch, module, [f"/dev/sdx {mount} btrfs rw 0 0" for mount in per_mount])
+    """Serve the mounts plus show/stats/scrub status output: {mount: (show, stats, scrub)}. Those whose show has the same uuid are
+    mounts of one filesystem."""
+    install_mounts(monkeypatch, module, [f"{module.parse_show_uuid(show) or mount} {mount} btrfs rw 0 0"
+                                         for mount, (show, _stats, _scrub) in per_mount.items()])
     mapping = {}
     for mount, (show, stats, scrub) in per_mount.items():
         mapping[("btrfs", "filesystem", "show", mount)] = show
@@ -513,7 +524,7 @@ class FakeBtrfs:
         self.clock += seconds
 
     def install(self, monkeypatch, module):
-        install_mounts(monkeypatch, module, [f"/dev/sdx {m} btrfs rw 0 0" for m in self.mounts])
+        install_mounts(monkeypatch, module, [f"/dev/fs{n} {m} btrfs rw 0 0" for n, m in enumerate(self.mounts)])
         monkeypatch.setattr(module, "start_scrub", self.start_scrub)
         monkeypatch.setattr(module, "execute_command", self.execute_command)
         monkeypatch.setattr(module, "execute_commands", self.execute_commands)

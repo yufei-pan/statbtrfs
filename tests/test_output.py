@@ -25,6 +25,7 @@ from fakes import (
     install_status,
     make_show,
     make_stats,
+    mountinfo_line,
     uuid_for,
 )
 
@@ -422,10 +423,9 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import statbtrfs
 fields = ["mount", "path" * 20 + "END"] + ["0"] * (len(statbtrfs.TABLE_HEADER) - 2)
-statbtrfs.find_btrfs_mounts = lambda: ["/mnt/a"]
+statbtrfs.read_mountinfo = lambda: ["40 1 0:40 / /mnt/a rw shared:1 - btrfs /dev/sdx rw,space_cache"]
 statbtrfs.btrfs_not_found = lambda: False
 statbtrfs._is_root = lambda: True
-statbtrfs.discover_filesystems = lambda mounts: [{"uuid": None, "mounts": mounts}]
 statbtrfs.poll_filesystems = lambda filesystems: []
 statbtrfs.build_status = lambda polled: statbtrfs.Status([fields], [], [], [], [], {})
 sys.argv = ["statbtrfs", "--color", "never"]
@@ -466,7 +466,7 @@ def test_a_table_is_cut_to_the_terminals_width_only_on_a_terminal(to, columns, w
     assert (b"path" * 20 + b"END" in out) is whole
 
 
-# As /proc/self/mounts has them: a line break, an escape sequence and a byte that is not UTF-8.
+# As /proc/self/mountinfo has them: a line break, an escape sequence and a byte that is not UTF-8.
 ODD_NAMES = {r"/mnt/two\012lines": r"/mnt/two\nlines", "/mnt/\x1b[2Jcleared": r"/mnt/\x1b[2Jcleared",
              "/mnt/caf\udce9": r"/mnt/caf\udce9"}
 
@@ -475,7 +475,7 @@ ODD_NAMES = {r"/mnt/two\012lines": r"/mnt/two\nlines", "/mnt/\x1b[2Jcleared": r"
 @pytest.mark.parametrize("line, shown", sorted(ODD_NAMES.items()), ids=["escape", "not-utf-8", "line-break"])
 def test_a_name_is_shown_on_one_line_whatever_it_holds(monkeypatch, capsys, line, shown, argv):
     # Up to 0.54 a line break split the table and the notes, and a name that is not UTF-8 ended the run in a traceback.
-    mount = statbtrfs.parse_proc_mounts([f"/dev/sdx {line} btrfs rw 0 0"])[0]
+    mount = statbtrfs.parse_mountinfo([mountinfo_line(line)])[0].point
     aborted = {} if argv else {mount: [SCRUB_ABORTED]}  # the table: a note names it, the last scrub did not complete
     fake = FakeBtrfs([mount], polls=1, errors=[mount], replies=aborted).install(monkeypatch, statbtrfs)
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table",

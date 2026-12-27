@@ -20,8 +20,6 @@ from fakes import (
     uuid_for,
 )
 
-# The unpatched reader (conftest serves an empty mountinfo to everything else).
-read_mountinfo = getattr(statbtrfs, "read_mountinfo", None)
 real_start_sync_errno = getattr(statbtrfs, "start_sync_errno", None)
 
 FORCED = mountinfo_line("/mnt/a", "rw,relatime", "ro,space_cache")
@@ -75,46 +73,17 @@ REAL_REMOUNTED_RO_BESIDE = [
 ]
 
 
-@pytest.mark.parametrize("lines, forced", [
-    (REAL_HEALTHY, set()),
-    (REAL_FORCED, {"/root/sample/a", "/root/sample/b"}),
-    (REAL_MOUNTED_RO, set()),
-    (REAL_ONE_MOUNT_RO, set()),
-    (REAL_REMOUNTED_RO_BESIDE, {"/root/sample/b"}),
+@pytest.mark.parametrize("lines, rw, read_only", [
+    (REAL_HEALTHY, [True, True], False),
+    (REAL_FORCED, [True, True], True),
+    (REAL_MOUNTED_RO, [False], True),
+    (REAL_ONE_MOUNT_RO, [True, False], False),
+    (REAL_REMOUNTED_RO_BESIDE, [False, True], True),
 ], ids=["healthy", "forced", "mounted-ro", "one-mount-ro", "remounted-ro-beside"])
-def test_forced_read_only_on_real_el7_mountinfo(lines, forced):
-    assert statbtrfs.parse_forced_read_only(lines) == forced
-
-def test_forced_is_read_write_mount_on_a_read_only_filesystem():
-    lines = [
-        FORCED,
-        mountinfo_line("/mnt/b", "ro,relatime", "ro,space_cache"),           # mounted -o ro
-        mountinfo_line("/mnt/c"),                                            # healthy
-        mountinfo_line("/mnt/d", "ro,relatime", "rw,space_cache"),           # one mount ro, the filesystem rw
-        "41 1 0:41 / /mnt/e rw,relatime shared:41 - ext4 /dev/sde ro,errors=remount-ro",  # not btrfs
-    ]
-    assert statbtrfs.parse_forced_read_only(lines) == {"/mnt/a"}
-
-
-def test_forced_reads_the_options_after_the_optional_tags():
-    # No optional tag, or several, before "-"; an escaped space in the mountpoint.
-    lines = [
-        "40 1 0:40 / /mnt/a rw,relatime - btrfs /dev/x ro,space_cache,subvolid=5,subvol=/",
-        "41 1 0:41 /sv /mnt/my\\040b rw,relatime shared:4 master:2 - btrfs /dev/x ro,space_cache,subvol=/sv",
-    ]
-    assert statbtrfs.parse_forced_read_only(lines) == {"/mnt/a", "/mnt/my b"}
-
-
-@pytest.mark.parametrize("line", ["", "garbage", "40 1 0:40 / /mnt/a rw,relatime shared:1", "40 1 0:40 / /mnt/a rw - btrfs"])
-def test_forced_skips_lines_it_cannot_read(line):
-    assert statbtrfs.parse_forced_read_only([line]) == set()
-
-
-def test_read_mountinfo_reads_the_file_and_none_when_it_cannot(tmp_path):
-    f = tmp_path / "mountinfo"
-    f.write_text(FORCED + "\n" + HEALTHY + "\n")
-    assert read_mountinfo(str(f)) == [FORCED, HEALTHY]
-    assert read_mountinfo(str(tmp_path / "missing")) is None
+def test_a_mounts_own_state_and_its_filesystems_on_real_el7_mountinfo(lines, rw, read_only):
+    mounts = statbtrfs.parse_mountinfo(lines)
+    assert [mount.rw for mount in mounts] == rw
+    assert {mount.read_only for mount in mounts} == {read_only}
 
 
 # --- what the operator sees -----------------------------------------------------
@@ -148,7 +117,8 @@ def test_one_forced_mount_marks_the_whole_filesystem(monkeypatch):
         "/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK),
         "/mnt/a2": (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK),
     })
-    install_mountinfo(monkeypatch, statbtrfs, [mountinfo_line("/mnt/a2", "rw,relatime", "ro,space_cache")])
+    install_mountinfo(monkeypatch, statbtrfs, [mountinfo_line("/mnt/a", "ro,relatime", "ro,space_cache"),
+                                               mountinfo_line("/mnt/a2", "rw,relatime", "ro,space_cache", n=41, device="0:40")])
     rows = []
     monkeypatch.setattr(statbtrfs.multiCMD, "pretty_format_table", lambda r, header=None, **k: rows.extend(r) or "TABLE")
     monkeypatch.setattr(statbtrfs.sys, "argv", ["statbtrfs"])
@@ -156,17 +126,9 @@ def test_one_forced_mount_marks_the_whole_filesystem(monkeypatch):
     assert rows[0][0].endswith(": /mnt/a, /mnt/a2")
 
 
-def test_unreadable_mountinfo_says_it_was_not_checked(monkeypatch, capsys):
-    _status(monkeypatch, "/mnt/a")
-    install_mountinfo(monkeypatch, statbtrfs, None)
-    assert _run(monkeypatch, []) == statbtrfs.EXIT_FAILURE
-    assert "Could not read /proc/self/mountinfo: not checked whether a filesystem was forced read-only" in \
-        capsys.readouterr().out
-
-
 def test_watch_reports_a_filesystem_forced_read_only_during_the_run(monkeypatch):
     fake = FakeBtrfs(["/mnt/a"], polls=3, running=["/mnt/a"]).install(monkeypatch, statbtrfs)
-    reads = iter([[HEALTHY], [HEALTHY], [FORCED]])
+    reads = iter([[HEALTHY]] * 3)  # at the start, and the first two looks
     monkeypatch.setattr(statbtrfs, "read_mountinfo", lambda path=None: next(reads, [FORCED]))
     assert _run(monkeypatch, ["-w"]) == statbtrfs.EXIT_PROBLEMS
     assert fake.status_polls == 4
@@ -212,7 +174,7 @@ def test_the_first_mount_that_answers_decides(monkeypatch):
         "/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK),
         "/mnt/b": (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK),
     })
-    install_mountinfo(monkeypatch, statbtrfs, [FORCED, mountinfo_line("/mnt/b", "rw,relatime", "ro,space_cache", n=41)])
+    install_mountinfo(monkeypatch, statbtrfs, [FORCED, mountinfo_line("/mnt/b", "rw,relatime", "ro,space_cache", n=41, device="0:40")])
     asked = []
     answers = {"/mnt/a": errno.EPERM, "/mnt/b": errno.EROFS}
     monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: asked.append(mount) or answers[mount])
@@ -332,8 +294,8 @@ def test_d_with_a_skipped_status_that_stays_unknown_exits_2(monkeypatch, capsys)
 
 # --- the ioctl answers for the whole filesystem ------------------------------------
 
-def _two_mounts():
-    return {"uuid": uuid_for(1), "mounts": ["/mnt/a", "/mnt/b"]}
+def _two_mounts(rw, read_only=True):
+    return {"uuid": uuid_for(1), "mounts": ["/mnt/a", "/mnt/b"], "rw": rw, "read_only": read_only}
 
 
 @pytest.mark.parametrize("other, forced", [(0, False), (errno.EROFS, True), (errno.EACCES, statbtrfs.UNTOLD)],
@@ -343,16 +305,16 @@ def test_a_candidate_that_cannot_be_opened_leaves_it_to_the_filesystems_other_mo
     asked = []
     answers = {"/mnt/a": errno.EACCES, "/mnt/b": other}
     monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: asked.append(mount) or answers[mount])
-    assert statbtrfs.forced_state(_two_mounts(), {"/mnt/a"}) == forced
+    assert statbtrfs.forced_state(_two_mounts(rw=True)) == forced
     assert asked == ["/mnt/a", "/mnt/b"]
 
 
 def test_a_filesystem_with_no_candidate_is_not_asked(monkeypatch):
     monkeypatch.setattr(statbtrfs, "start_sync_errno", lambda mount: pytest.fail("asked " + mount))
-    assert statbtrfs.forced_state(_two_mounts(), set()) is False
+    assert statbtrfs.forced_state(_two_mounts(rw=True, read_only=False)) is False
 
 
-# --- the -s summary names what -d skipped, and the mountinfo note comes once ----------
+# --- the -s summary names what -d skipped ------------------------------------------------
 
 def test_scrub_summary_names_a_skipped_filesystem_whose_problem_sets_the_exit_code(monkeypatch, capsys):
     class Fake(FakeBtrfs):
@@ -371,18 +333,6 @@ def test_scrub_summary_names_a_skipped_filesystem_whose_problem_sets_the_exit_co
     assert "/mnt/a: skipped by -d, but it has a problem: see the table above" in out
     assert "/mnt/b: finished, OK" in out
     assert code == statbtrfs.EXIT_PROBLEMS
-
-
-def test_unreadable_mountinfo_is_noted_once_per_run_with_d(monkeypatch, capsys):
-    _recent(monkeypatch)
-    install_status(monkeypatch, statbtrfs, {
-        "/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK),   # skipped
-        "/mnt/b": (make_show(uuid_for(2)), STATS_ZERO, SCRUB_FINISHED_OK),   # skipped
-        "/mnt/c": (make_show(uuid_for(3)), STATS_ZERO, SCRUB_NEVER),         # kept
-    })
-    install_mountinfo(monkeypatch, statbtrfs, None)
-    assert _run(monkeypatch, ["-d", "7"]) == statbtrfs.EXIT_FAILURE
-    assert capsys.readouterr().out.count("Could not read /proc/self/mountinfo") == 1
 
 
 # --- the -s summary never shows a green line over a failing exit code --------------------

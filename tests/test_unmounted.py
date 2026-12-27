@@ -8,13 +8,13 @@ as btrfs-progs 6.14 does for a plain folder of a filesystem."""
 import pytest
 
 import statbtrfs
-from fakes import NO_ERRORS, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, FakeKernel, install_mounts, uuid_for
+from fakes import NO_ERRORS, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, FakeKernel, install_mountinfo, mountinfo_line, uuid_for
 
 OUTER, USB = uuid_for(1), uuid_for(2)
 SICK = (0, 0, 0, 40, 0)
 execute_commands = statbtrfs.execute_commands
 # What answers at a mount point of the second filesystem once it is unmounted.
-LEFT = ["on-a-btrfs-root", "on-an-xfs-root", "another-btrfs-mounted-there"]
+LEFT = ["on-a-btrfs-root", "on-an-xfs-root", "another-btrfs-mounted-there", "another-btrfs-mounted-over-it"]
 
 
 def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left=LEFT[0]):
@@ -23,8 +23,10 @@ def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left
     command)."""
     kernel = FakeKernel(dict({"/mnt": OUTER}, **{mount: USB for mount in usb}), devices={
         OUTER: {1: ("/dev/sda2", NO_ERRORS)}, USB: {1: ("/dev/sdb1", SICK)}})
-    listed = {mount: f"/dev/sdx {mount} btrfs rw 0 0" for mount in kernel.mounts}
-    monkeypatch.setattr(statbtrfs, "read_proc_mounts", lambda: list(listed.values()))
+    number = {OUTER: "0:50", USB: "0:51"}
+    listed = {mount: [mountinfo_line(mount, n=n, device=number[fsid], parent=1 if mount == "/mnt" else 60)]
+              for n, (mount, fsid) in enumerate(kernel.mounts.items(), 60)}
+    monkeypatch.setattr(statbtrfs, "read_mountinfo", lambda: [line for lines in listed.values() for line in lines])
     kernel.install(monkeypatch, tmp_path)
     # the other filesystem has a device missing, so that nothing of it can be taken for the second one's
     monkeypatch.setattr(statbtrfs, "kernel_devices", lambda mount: (
@@ -36,7 +38,9 @@ def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left
         clock[0] += seconds
         if clock[0] >= 1_000_003:
             for mount in unmounted:
-                if left != "another-btrfs-mounted-there":
+                if left == "another-btrfs-mounted-over-it":
+                    listed[mount] = listed[mount][:1] + [mountinfo_line(mount, n=70, parent=listed[mount][0].split()[0])]
+                elif left != "another-btrfs-mounted-there":  # (that one got the number that was free again)
                     listed.pop(mount, None)
                 if left == "on-an-xfs-root":
                     kernel.mounts.pop(mount, None)
@@ -115,11 +119,14 @@ def test_a_filesystem_with_another_mount_left_is_read_and_scrubbed_through_that_
     assert commands[-1][-1] == "/mnt/usb2"
 
 
-def test_a_mount_the_kernel_cannot_be_asked_about_is_left_to_the_commands(monkeypatch):
-    # Behind the per-command sudo fallback a sudoers rule can name the filesystem's first mount, closed to the user.
-    fs = {"uuid": USB, "mounts": ["/mnt/usb", "/mnt/usb2"]}
-    install_mounts(monkeypatch, statbtrfs, [f"/dev/sdx {mount} btrfs rw 0 0" for mount in fs["mounts"]])
-    assert statbtrfs.still_mounted(fs) == fs  # conftest: the kernel answers for no mount
+@pytest.mark.parametrize("number, held", [("0:51", ["/mnt/usb", "/mnt/usb2"]), ("0:52", ["/mnt/usb2"])], ids=["the-same", "another"])
+@pytest.mark.parametrize("uuid", [USB, None])
+def test_a_mount_the_kernel_cannot_be_asked_about_is_told_by_its_number(monkeypatch, number, held, uuid):
+    # Behind the per-command sudo fallback a sudoers rule can name the filesystem's first mount, closed to the user (conftest: the
+    # kernel answers for no mount). Up to 0.55 any btrfs mounted there by then was taken for it.
+    fs = {"uuid": uuid, "device": "0:51", "mounts": ["/mnt/usb", "/mnt/usb2"]}
+    install_mountinfo(monkeypatch, statbtrfs, [mountinfo_line("/mnt/usb", n=61, device=number), mountinfo_line("/mnt/usb2", n=62, device="0:51")])
+    assert statbtrfs.still_mounted(fs, statbtrfs.find_btrfs_mounts())["mounts"] == held
 
 
 def test_no_commands_at_all_is_no_reply():

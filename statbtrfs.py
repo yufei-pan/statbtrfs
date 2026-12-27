@@ -464,9 +464,9 @@ def acquire_root(argv):
 
 def _plain_sudo_passes(sudo):
     """Whether one plain `sudo btrfs filesystem show <first btrfs mount>` runs, asked where there is no terminal."""
-    mounts = find_btrfs_mounts()
-    return bool(mounts) and subprocess.call([sudo, 'btrfs', 'filesystem', 'show', mounts[0]],
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    mount = first_btrfs_mount()
+    return mount is not None and subprocess.call([sudo, 'btrfs', 'filesystem', 'show', mount],
+                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
 
 def _stdin_is_terminal():
     """Whether stdin is a terminal. It is not when fd 0 is closed (`statbtrfs 0<&-`: sys.stdin is None)."""
@@ -548,64 +548,74 @@ def btrfs_not_found():
     there only the note of a failed read says it (build_status)."""
     return shutil.which('btrfs') is None
 
-PROC_MOUNTS = '/proc/self/mounts'
+PROC_MOUNTINFO = '/proc/self/mountinfo'
 _MOUNT_ESCAPE_RX = re.compile(r'\\([0-7]{3})')
 
-def read_proc_mounts(path=PROC_MOUNTS):
+# A btrfs mount. device: the number of its filesystem (its superblock's), the same in each mount of it. rw: this mount is mounted
+# read-write; read_only: its filesystem is read-only. btrfs sets only the latter when it aborts a transaction after an error
+# ("forced readonly"); a mount -o ro is read-only in both. hidden: its mount point does not lead to it (_mount_at).
+Mount = namedtuple('Mount', 'point device source rw read_only hidden')
+
+def read_mountinfo(path=PROC_MOUNTINFO):
     try:
-        with open(path, encoding='utf-8', errors='surrogateescape', newline='\n') as f:
+        # As os.fsdecode reads a path, so that a mount point reaches the kernel as the bytes it is (Python 3.6 under cron: ASCII).
+        with open(path, encoding=sys.getfilesystemencoding(), errors='surrogateescape', newline='\n') as f:
             return [line.rstrip('\n') for line in f]
     except OSError as e:
         print(f"{RED}Could not read {path}: {e}{RESET}")
         return []
 
-def parse_proc_mounts(lines):
-    # The kernel octal-escapes space, tab, newline and backslash in mountpoints (e.g. \040), and no other white space or
+def _mount_at(lines):
+    """A function that tells the id of the mount a path to a mount point ends in, from the lines of mountinfo, split. The kernel
+    walks a path folder by folder, and goes on in what is mounted on each: so a mount is hidden by one over it, or over a folder
+    above it. What is mounted over / is passed over: a path starts at the root, and looks at no mount there."""
+    ids = {fields[0] for fields in lines}
+    over = {(fields[1], fields[4]): fields[0] for fields in lines}  # (the mount below, the folder in it): the mount on it
+    # The root's own parent is not listed, or is itself; in a chroot to a plain folder the mount it lies in is not listed either.
+    root = next((fields[0] if fields[4] == '/' else fields[1] for fields in lines
+                 if fields[1] not in ids or fields[0] == fields[1]), None)
+
+    @functools.lru_cache(maxsize=None)
+    def mount_at(point):
+        mount, folder = root, ''
+        for name in filter(None, point.split('/')):
+            folder += '/' + name
+            for _ in lines:  # mounts lie on each other; not more of them than there are, whatever a table read while it changes says
+                if (mount, folder) not in over:
+                    break
+                mount = over[mount, folder]
+        return mount
+    return mount_at
+
+def parse_mountinfo(lines):
+    """The btrfs mounts (Mount) in the lines of /proc/self/mountinfo."""
+    # The kernel octal-escapes space, tab, newline and backslash in a mount point (e.g. \040), and no other white space or
     # line end (U+00A0, U+3000, U+0085, a carriage return): a line is split at ' ' and the file at '\n' only.
+    def name(field):
+        return _MOUNT_ESCAPE_RX.sub(lambda m: chr(int(m.group(1), 8)), field)
+    lines = [fields for fields in (line.split(' ') for line in lines) if len(fields) > 6]
+    mount_at = _mount_at(lines)
     mounts = []
-    for line in lines:
-        fields = line.split(' ')
-        if len(fields) >= 3 and fields[2] == 'btrfs':
-            mounts.append(_MOUNT_ESCAPE_RX.sub(lambda m: chr(int(m.group(1), 8)), fields[1]))
-    return mounts
-
-def find_btrfs_mounts():
-    """Sorted btrfs mountpoints."""
-    return sorted(set(parse_proc_mounts(read_proc_mounts())))
-
-# mountinfo keeps apart what /proc/self/mounts and statvfs() merge: a mount's own ro/rw (MNT_READONLY), before
-# the " - ", and its filesystem's (the superblock's), after the type and source. btrfs sets only the superblock
-# read-only when it aborts a transaction after an error ("forced readonly"), so its mounts keep rw. A mount -o ro
-# is ro in both. fs/proc_namespace.c show_mountinfo, the same in 3.10 (EL7) and 4.18 (EL8).
-PROC_MOUNTINFO = '/proc/self/mountinfo'
-
-def read_mountinfo(path=PROC_MOUNTINFO):
-    """The lines of mountinfo, or None if it can't be read."""
-    try:
-        with open(path, encoding='utf-8', errors='surrogateescape', newline='\n') as f:
-            return [line.rstrip('\n') for line in f]
-    except OSError:
-        return None
-
-def parse_forced_read_only(lines):
-    """btrfs mountpoints mounted read-write on a filesystem that is read-only."""
-    forced = set()
-    for line in lines:
-        fields = line.split(' ')
+    for fields in lines:
         try:
             # Fields 7 on are optional tags (shared:1, master:2, ...) up to "-": then type, source, its options.
             dash = fields.index('-', 6)
-            fstype, super_options = fields[dash + 1], fields[dash + 3].split(',')
-        except (ValueError, IndexError):
+            fstype, source, super_options = fields[dash + 1:dash + 4]
+        except ValueError:
             continue
-        if fstype == 'btrfs' and fields[5].split(',')[0] == 'rw' and super_options[0] == 'ro':
-            forced.add(_MOUNT_ESCAPE_RX.sub(lambda m: chr(int(m.group(1), 8)), fields[4]))
-    return forced
+        if fstype == 'btrfs':
+            mounts.append(Mount(name(fields[4]), fields[2], name(source), fields[5].split(',')[0] == 'rw',
+                                super_options.split(',')[0] == 'ro', mount_at(fields[4]) != fields[0]))
+    return mounts
 
-def forced_read_only_mounts():
-    """parse_forced_read_only() of this process's mountinfo, or None if it could not be read."""
-    lines = read_mountinfo()
-    return None if lines is None else parse_forced_read_only(lines)
+def find_btrfs_mounts():
+    """The btrfs mounts by name, a single file (/etc/machine-id, bind-mounted) after the folders: `btrfs scrub` takes no file."""
+    return sorted(parse_mountinfo(read_mountinfo()),
+                  key=lambda mount: (not mount.hidden and os.path.isfile(mount.point), mount.point))
+
+def first_btrfs_mount():
+    """The first mount point that leads to a btrfs, or None."""
+    return next((mount.point for mount in find_btrfs_mounts() if not mount.hidden), None)
 
 # A mount that is read-write on a read-only filesystem is forced only if btrfs says so: `mount -o remount,ro` of
 # one mount of several leaves the others looking the same in mountinfo. BTRFS_IOC_START_SYNC (_IOR(0x94, 24, __u64))
@@ -632,15 +642,13 @@ def start_sync_errno(mount):
     finally:
         os.close(fd)
 
-def forced_state(fs, candidates):
-    """Whether filesystem fs is forced read-only: True, False, or UNTOLD. candidates: the mountpoints that read
-    read-write on a read-only filesystem. The ioctl answers for the whole filesystem, so the first definite answer
-    decides: the candidates are asked first, then its other mounts (one may not open for this user: a mode 700
-    root gives EACCES while another mount answers)."""
-    asked = [m for m in fs['mounts'] if m in candidates]
-    if not asked:
+def forced_state(mounted):
+    """Whether filesystem mounted (still_mounted) is forced read-only: True, False, or UNTOLD. The ioctl answers for the whole
+    filesystem, so the first definite answer decides (a mount may not open for this user: a mode 700 root gives EACCES while
+    another mount answers)."""
+    if not (mounted['read_only'] and mounted['rw']):
         return False
-    for mount in asked + [m for m in fs['mounts'] if m not in candidates]:
+    for mount in mounted['mounts']:
         error = start_sync_errno(mount)
         if error == errno.EROFS:
             return True
@@ -686,15 +694,17 @@ def kernel_fs_info(mount):
     return (f"{fsid[:8]}-{fsid[8:12]}-{fsid[12:16]}-{fsid[16:20]}-{fsid[20:]}",
             int.from_bytes(args[8:16], sys.byteorder))
 
-def still_mounted(fs):
-    """fs with those of its mounts that still hold it: mounted, and not another filesystem by now. -w and -s can run for
-    hours: at a mount point unmounted meanwhile, a btrfs it lies in (the root filesystem) would answer in fs's name, and be
-    scrubbed for it. Where the kernel can't be asked which filesystem a mount holds, it is kept: the commands tell."""
-    mounted = find_btrfs_mounts()
+def still_mounted(fs, mounts):
+    """Filesystem fs as it is mounted in mounts (find_btrfs_mounts, now): 'mounts' are those of its mount points that still lead to
+    it, and 'rw' and 'read_only' are as in Mount, of any of them. -w and -s can run for hours: at a mount point unmounted
+    meanwhile, a btrfs it lies in (the root filesystem) would answer in fs's name, and be scrubbed for it. The kernel's uuid
+    tells; the number only where none can be asked, as it goes to the next filesystem mounted once this one is unmounted."""
     def holds_it(mount):
-        info = kernel_fs_info(mount)
-        return info is None or fs['uuid'] in (None, info[0])
-    return dict(fs, mounts=[mount for mount in fs['mounts'] if mount in mounted and holds_it(mount)])
+        info = kernel_fs_info(mount.point) if fs['uuid'] else None
+        return info[0] == fs['uuid'] if info else mount.device == fs['device']
+    held = [mount for mount in mounts if not mount.hidden and mount.point in fs['mounts'] and holds_it(mount)]
+    return dict(fs, mounts=[mount.point for mount in held], rw=any(mount.rw for mount in held),
+                read_only=any(mount.read_only for mount in held))
 
 def kernel_devices(mount):
     """(how many of its devices btrfs does not have open, the names of those it has open, flagged) of the filesystem
@@ -868,43 +878,22 @@ def _canonical_device(path):
     return real
 
 def discover_filesystems(mounts):
-    """Group mountpoints into filesystems by UUID: [{'uuid': str | None, 'mounts': [...]}].
+    """The filesystems of mounts (find_btrfs_mounts), by their first mount point: [{'device', 'uuid', 'source', 'mounts', 'hidden'}].
 
-    Subvolume mounts of one filesystem share its UUID, and status and scrub are per filesystem. The UUID is the kernel's
-    own fsid (kernel_fs_info: no btrfs command, so nothing there can abort or be refused). `btrfs filesystem show` is
-    asked only for a mount the kernel can't be asked about (it does not open for this user, or what opens there is not
-    btrfs), in one batch, and a reply with no filesystem in it is read again once where it is btrfs's (_show_answered:
-    as root any, behind the per-command sudo fallback one of a btrfs that was killed), the second reply kept: on EL7,
-    btrfs-progs 4.9.1 aborts in some while devices are added and removed with no pause between, and the mount would
-    make a filesystem of its own, a second row and a second scrub of it. A mount whose UUID can't be read stays on its
-    own (uuid None)."""
-    mounts = list(mounts)
-    uuids = [(kernel_fs_info(mount) or (None,))[0] for mount in mounts]
-    asked = [i for i, uuid in enumerate(uuids) if uuid is None]
-    if asked:
-        shows = list(execute_commands([["btrfs", "filesystem", "show", mounts[i]] for i in asked]))
-        again = [n for n, show in enumerate(shows) if _show_answered(show) and not _has_filesystem(show)]
-        if again:
-            for n, show in zip(again, execute_commands([["btrfs", "filesystem", "show", mounts[asked[n]]] for n in again])):
-                shows[n] = show
-        for i, show in zip(asked, shows):
-            uuid = parse_show_uuid(show)
-            uuids[i] = uuid
+    Status and scrub are per filesystem, and the mounts of one (its subvolumes') share its number, whether or not they open for
+    this user. mounts: the mount points that lead to it, or where none does (hidden) all of them. uuid: the kernel's fsid, by
+    which still_mounted() knows it again; None where no mount opens."""
+    by_device = {}
+    for mount in mounts:
+        by_device.setdefault(mount.device, []).append(mount)
     filesystems = []
-    by_uuid = {}
-    for mount, uuid in zip(mounts, uuids):
-        if uuid is not None and uuid in by_uuid:
-            by_uuid[uuid]['mounts'].append(mount)
-            continue
-        fs = {'uuid': uuid, 'mounts': [mount]}
-        filesystems.append(fs)
-        if uuid is not None:
-            by_uuid[uuid] = fs
-    for fs in filesystems:
-        fs['mounts'].sort()
+    for device, found in by_device.items():
+        points = [mount.point for mount in found if not mount.hidden]
+        uuid = next((info[0] for info in map(kernel_fs_info, points) if info), None)
+        filesystems.append({'device': device, 'uuid': uuid, 'source': found[0].source, 'hidden': not points,
+                            'mounts': points or unique(mount.point for mount in found)})
     # Stable order for the table and the scrub queue.
-    filesystems.sort(key=lambda fs: fs['mounts'][0])
-    return filesystems
+    return sorted(filesystems, key=lambda fs: fs['mounts'][0])
 
 def select_filesystems(filesystems, patterns):
     """Filesystems that any pattern selects; all if no patterns. A pattern that is a mountpoint of one, a slash at its end aside,
@@ -976,9 +965,8 @@ def _show_answered(show):
     (Reply.killed: EL7's btrfs-progs 4.9.1 aborts). Any other reply there is never asked again, and nothing beside it is
     (_unclear), as each refusal of sudo can count as a failed login: sudo's refusal, and btrfs's own "ERROR:" line, which
     exits 1 as a refusal does and which this rule does not tell by btrfs's texts, as statbtrfs does not control them.
-    One with no filesystem in it that is btrfs's is read again once, at discovery (discover_filesystems, which asks show
-    only for a mount the kernel can't be asked about) and in each read (poll_filesystems: as root only for a filesystem
-    no mount of which the kernel can be asked about; behind the per-command sudo fallback, always)."""
+    One with no filesystem in it that is btrfs's is read again once in each read (poll_filesystems: as root only for a
+    filesystem no mount of which the kernel can be asked about; behind the per-command sudo fallback, always)."""
     return not USE_SUDO or _has_filesystem(show) or show.killed != 0
 
 def format_device_path(device_path, missing):
@@ -1308,25 +1296,28 @@ def _unclear(entry):
     refusal can count as a failed login, as a second read runs every command again: with such a reply nothing is asked
     again, whatever the other reply or the kernel says. Run as root, every reply is btrfs's, and a reading from the
     kernel needs no command."""
-    _fs, reading, _scrub, _forced, kernel = entry
+    reading, kernel = entry.reading, entry.kernel
     return bool(reading.answered and (
         not reading.shown or reading.missing or (kernel is not None and kernel[0]) or not reading.counters_only))
 
 def _kernel_counts_more(entry):
     """Whether EL7's count (num_devices less its list; not where the kernel has devinfo/) has more devices missing than
     the reading."""
-    kernel = entry[4]
-    return kernel is not None and not kernel[2] and kernel[0] > entry[1].missing
+    kernel = entry.kernel
+    return kernel is not None and not kernel[2] and kernel[0] > entry.reading.missing
+
+Polled = namedtuple('Polled', 'fs mounted reading scrub forced kernel')
 
 def poll_once(filesystems):
-    """[(fs, reading, scrub_status, forced, kernel)] for every filesystem. reading: a Reading from the kernel where
+    """A Polled for every filesystem. mounted: fs as still_mounted() finds it now. reading: a Reading from the kernel where
     statbtrfs runs as root and a mount of the filesystem answers (read_kernel_reading: no btrfs command for it), else
-    from `btrfs filesystem show` and `btrfs device stats` of its first mount (command_reading). `btrfs scrub status` runs
-    for every filesystem; the commands run in one parallel batch. forced: whether btrfs forced it read-only after an
-    error (None: mountinfo could not be read; UNTOLD: it looks so in mountinfo and the check could not confirm it).
-    kernel: read_kernel_devices(). Nothing is asked of a mount point that no longer holds the filesystem, and with none
-    left the reading is NOT_MOUNTED."""
-    asked = [still_mounted(fs) for fs in filesystems]
+    from `btrfs filesystem show` and `btrfs device stats` of its first mount (command_reading). scrub: the reply of `btrfs
+    scrub status`, which runs for every filesystem; the commands run in one parallel batch. forced: whether btrfs forced it
+    read-only after an error (UNTOLD: it looks so in mountinfo and the check could not confirm it). kernel:
+    read_kernel_devices(). Nothing is asked of a mount point that no longer holds the filesystem, and with none left the
+    reading is NOT_MOUNTED."""
+    mounts = find_btrfs_mounts()
+    asked = [still_mounted(fs, mounts) for fs in filesystems]
     readings = [read_kernel_reading(fs) if fs['mounts'] else NOT_MOUNTED for fs in asked]
     commands = []
     for fs, reading in zip(asked, readings):
@@ -1337,16 +1328,14 @@ def poll_once(filesystems):
             commands += [["btrfs", "filesystem", "show", mount], ["btrfs", "device", "stats", mount]]
         commands.append(["btrfs", "scrub", "status", mount])
     outputs = iter(execute_commands(commands))
-    forced = forced_read_only_mounts()  # after the commands: as new as they are
     polled = []
     for fs, mounted, reading in zip(filesystems, asked, readings):
         if reading is NOT_MOUNTED:
-            polled.append((fs, reading, [], False, None))
+            polled.append(Polled(fs, mounted, reading, [], False, None))
             continue
         if reading is None:
             reading = command_reading(next(outputs), next(outputs))
-        polled.append((fs, reading, next(outputs), None if forced is None else forced_state(mounted, forced),
-                       read_kernel_devices(mounted)))
+        polled.append(Polled(fs, mounted, reading, next(outputs), forced_state(mounted), read_kernel_devices(mounted)))
     return polled
 
 TABLE_HEADER = ["Mount", "Path", "FS Used", "w_err", "r_err", "f_err", "bit_rot", "gen_err",
@@ -1380,9 +1369,9 @@ def _because(said):
 def build_status(polled):
     """Status of poll_filesystems() output: table rows, running filesystems, the filesystems (by first mountpoint) with
     problems (device errors, scrub errors, missing devices, forced read-only) and those with failures (unreadable,
-    a scrub status or device stats, of every device, that could not be read, a scrub that did not complete, mountinfo
-    unreadable, a forced read-only state that could not be told), notes to show with the table, and the parsed scrub
-    status per first mountpoint. A list of problems or failures is true when it holds one.
+    a scrub status or device stats, of every device, that could not be read, a scrub that did not complete, a forced
+    read-only state that could not be told), notes to show with the table, and the parsed scrub status per first
+    mountpoint. A list of problems or failures is true when it holds one.
     A device is missing as the reading (a Reading: the kernel's, or `btrfs filesystem show`'s) or the kernel's count
     (polled's last element, read_kernel_devices()) says, whichever says more. A device kept no counters of (ENODEV,
     "No such device") has none to show: a note, not a failed read; a device stats query that failed otherwise is a
@@ -1392,9 +1381,8 @@ def build_status(polled):
     rows, running, notes = [], [], []
     scrubs = {}
     problems, failures = [], []
-    unchecked = False  # mountinfo could not be read: no forced read-only state was checked
     untold = []     # filesystems that look forced read-only, which the check could not confirm
-    for fs, reading, scrub_output, forced, kernel in polled:
+    for fs, mounted, reading, scrub_output, forced, kernel in polled:
         missing = reading.missing
         mounts = ', '.join(fs['mounts'])
         first = fs['mounts'][0]
@@ -1404,9 +1392,6 @@ def build_status(polled):
             notes.append(f"{RED}{mounts}: read-only, though mounted read-write, so it takes no writes: btrfs does this "
                          f"after an error (\"forced readonly\" in `dmesg`). Once the cause is fixed, unmount and mount "
                          f"it again, or reboot: btrfs refuses a remount read-write after an error.{RESET}")
-        elif forced is None:
-            unchecked = True
-            failures.append(first)
         elif forced == UNTOLD:
             untold.append(mounts)
             failures.append(first)
@@ -1461,10 +1446,6 @@ def build_status(polled):
             scrub_data["scrubbed_data"],
             scrub_data["error_summary"]
         ])
-    if unchecked:
-        # One text for the run (merge_status drops a repeat): the unreadable file is one fact, not one per filesystem.
-        notes.append(f"{YELLOW}Could not read {PROC_MOUNTINFO}: not checked whether a filesystem was forced "
-                     f"read-only.{RESET}")
     if untold:
         notes.append(f"{YELLOW}{'; '.join(untold)}: read-only, though mounted read-write, and btrfs could not be "
                      f"asked whether it was forced read-only after an error (check `dmesg`).{RESET}")
@@ -1638,10 +1619,10 @@ def scrub_filesystems(filesystems, args, screen, skipped=None, skipped_filesyste
             mount = fs['mounts'][0]
             # Both asked at the start, as they can happen while the run waits. Forced read-only after an error, it would
             # scrub read-only and could end "finished, OK": the error comes first.
-            mounted = still_mounted(fs)
+            mounted = still_mounted(fs, find_btrfs_mounts())
             if not mounted['mounts']:
                 state, message = 'failed', NOT_MOUNTED.show_said
-            elif forced_state(mounted, forced_read_only_mounts() or set()) is True:
+            elif forced_state(mounted) is True:
                 state, message = 'failed', "forced read-only after an error; not started by this run"
             else:
                 via[mount] = scrub_mount(mounted)
@@ -1801,7 +1782,7 @@ def build_parser():
         description="Check Btrfs filesystem status.",
         epilog="Exit status: 0 healthy; 1 problems found (device errors, scrub errors, missing devices, or a "
                "filesystem forced read-only after an error); "
-               "2 the check failed (no btrfs mount, or a pattern that matches none, an unreadable filesystem, a scrub status or device stats that "
+               "2 the check failed (no btrfs mount, a pattern that matches none, a btrfs that another mount hides, an unreadable filesystem, a scrub status or device stats that "
                "could not be read, a scrub that did not complete or left no record, an unreadable /proc/self/mountinfo, or a filesystem that could "
                "not be asked whether it was forced read-only, no root); 130 interrupted; "
                "141 the reader of stdout went away (| head).")
@@ -1871,23 +1852,24 @@ def run():
         print(f"{RED}btrfs not found on PATH: install btrfs-progs, or add its directory to PATH.{RESET}")
         return EXIT_FAILURE
     discovered = discover_filesystems(mounts)
-    filesystems = select_filesystems(discovered, args.pattern)
     if not discovered:
         print(f"{RED}No Btrfs mounts found.{RESET}")
         return EXIT_FAILURE
+    selected = select_filesystems(discovered, args.pattern)
+    filesystems = [fs for fs in selected if not fs['hidden']]
+    # What was asked for and is not checked, which is not "healthy": a pattern for one that is not mounted, or a typo; and a
+    # filesystem that is mounted where no path leads, so that whatever answers there is another.
     unmatched = [pattern for pattern in args.pattern if not select_filesystems(discovered, [pattern])]
-    if not unmatched:
-        return run_on(filesystems, args, screen)
-    # one that is not mounted, or a typo: it was asked for and nothing is checked for it, which is not "healthy"
-    note = one_line(f"{RED}Not checked: no btrfs mount matches {', '.join(unmatched)}.{RESET}")
-    if not filesystems:
+    notes = [f"no btrfs mount matches {', '.join(unmatched)}"] if unmatched else []
+    notes += [f"another mount hides {', '.join(fs['mounts'])} (the btrfs on {fs['source']})" for fs in selected if fs['hidden']]
+    notes = [one_line(f"{RED}Not checked: {note}.{RESET}") for note in notes]
+    if filesystems and (args.scrub or args.watch):
+        for note in notes:
+            screen.event(note)  # hours before the end
+    code = run_on(filesystems, args, screen) if filesystems else EXIT_FAILURE
+    for note in notes:
         print(note)
-        return EXIT_FAILURE
-    if args.scrub or args.watch:
-        screen.event(note)  # hours before the end
-    code = run_on(filesystems, args, screen)
-    print(note)
-    return code or EXIT_FAILURE
+    return code or (EXIT_FAILURE if notes else EXIT_OK)
 
 def run_on(filesystems, args, screen):
     """The run, on the filesystems the patterns select. Returns the exit code."""

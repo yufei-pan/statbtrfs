@@ -25,16 +25,16 @@ FSID = uuid_for(1)
 RAID1 = {1: ("/dev/loop0", NO_ERRORS), 2: ("/dev/loop1", NO_ERRORS)}
 
 
-def _run(monkeypatch, capsys, tmp_path, kernel, replies=None, states=(), argv=(), sudo=False, kernel_devices=None):
+def _run(monkeypatch, capsys, tmp_path, kernel, replies=None, states=(), argv=(), sudo=False, kernel_devices=None, same=False):
     """main() on the mounts of kernel (a FakeKernel, installed here), as root or behind the per-command sudo fallback.
     replies: {command: [reply, ...]} in turn, the last repeating; `btrfs scrub status` is SCRUB_FINISHED_OK unless
     given. states: the kernel's devices ({fsid: {devid: ...}}) from the second read on, one a read: each is set when a
-    batch with a `btrfs scrub status` has run (every read's batch holds one; discovery's `filesystem show` batch for a
-    mount the kernel can't be asked about does not use one up). kernel_devices: kernel_devices()'s answer (None: can't
+    batch with a `btrfs scrub status` has run (every read holds one). same: the mounts are one filesystem's. kernel_devices:
+    kernel_devices()'s answer (None: can't
     be asked, as conftest has it). Returns a namespace: code, rows, out (the output's lines), commands (each batch's
     commands), waits."""
     mounts = sorted(kernel.mounts) + sorted(kernel.closed)
-    install_mounts(monkeypatch, statbtrfs, [f"/dev/sdx {mount} btrfs rw 0 0" for mount in mounts])
+    install_mounts(monkeypatch, statbtrfs, [f"/dev/{'sdx' if same else n} {mount} btrfs rw 0 0" for n, mount in enumerate(mounts)])
     kernel.install(monkeypatch, tmp_path)
     mapping = {("btrfs", "scrub", "status", mount): [SCRUB_FINISHED_OK] for mount in mounts}
     mapping.update(replies or {})
@@ -144,11 +144,11 @@ def test_the_kernel_is_asked_for_a_reading_only_as_root(monkeypatch, tmp_path):
 @pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
 def test_a_filesystem_none_of_whose_mounts_opens_is_read_through_show_and_device_stats_as_before(monkeypatch, capsys,
                                                                                                  tmp_path, sudo):
-    # /mnt/a is closed: the kernel can't be asked (as root only with a security module in the way), so show asks at
-    # discovery and the three commands run, as in 0.52.
+    # /mnt/a is closed: the kernel can't be asked (as root only with a security module in the way), so the three commands
+    # run, as in 0.52.
     run = _run(monkeypatch, capsys, tmp_path, FakeKernel({}, closed=["/mnt/a"]), SDB_REPLIES, sudo=sudo)
     assert run.code == statbtrfs.EXIT_OK, run.out
-    assert run.commands == [[SHOW], [SHOW, STATS, SCRUB_STATUS]]
+    assert run.commands == [[SHOW, STATS, SCRUB_STATUS]]
     assert [row[1:3] for row in run.rows] == [["/dev/sdb", "3.00GiB"]]
     assert _notes(run) == []
 
@@ -170,10 +170,10 @@ def test_one_batch_holds_the_scrub_status_of_each_filesystem_and_show_and_stats_
 
 def test_the_first_mount_that_opens_gives_the_reading_and_the_first_mount_the_scrub_status(monkeypatch, capsys,
                                                                                          tmp_path):
-    # /mnt/a and /mnt/b are one filesystem (the kernel can't group /mnt/a, closed: its show names the same uuid).
+    # /mnt/a and /mnt/b are one filesystem, and /mnt/a does not open.
     kernel = FakeKernel({"/mnt/b": FSID}, {FSID: RAID1}, closed=["/mnt/a"])
-    replies = {("btrfs", "filesystem", "show", "/mnt/a"): [make_show(FSID, "/dev/loop0", "/dev/loop1")]}
-    run = _run(monkeypatch, capsys, tmp_path, kernel, replies)
+    show = {("btrfs", "filesystem", "show", "/mnt/a"): [make_show(FSID, "/dev/loop0", "/dev/loop1")]}
+    run = _run(monkeypatch, capsys, tmp_path, kernel, show, same=True)
     assert run.code == statbtrfs.EXIT_OK, run.out
     assert run.commands[-1] == [SCRUB_STATUS]
     assert [row[:2] for row in run.rows] == [["/mnt/a, /mnt/b", "/dev/loop0, /dev/loop1"]]
