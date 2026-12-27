@@ -8,7 +8,8 @@ as btrfs-progs 6.14 does for a plain folder of a filesystem."""
 import pytest
 
 import statbtrfs
-from fakes import NO_ERRORS, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, FakeKernel, install_mountinfo, mountinfo_line, uuid_for
+from fakes import (NO_ERRORS, SCRUB_ABORTED, SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, FakeKernel, install_mountinfo,
+                   mountinfo_line, uuid_for)
 
 OUTER, USB = uuid_for(1), uuid_for(2)
 SICK = (0, 0, 0, 40, 0)
@@ -17,10 +18,10 @@ execute_commands = statbtrfs.execute_commands
 LEFT = ["on-a-btrfs-root", "on-an-xfs-root", "another-btrfs-mounted-there", "another-btrfs-mounted-over-it"]
 
 
-def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left=LEFT[0]):
+def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left=LEFT[0], aborted=()):
     """main(argv) with unmounted (mount points of the second filesystem) unmounted after 3 s. A scrub runs for 5 s, and under -w
-    one of /mnt runs from the start. Returns (code, rows of the last table, [(path, fsid) scrubbed], output lines, every
-    command)."""
+    one of /mnt runs from the start; the last one of a filesystem in aborted was cancelled. Returns (code, rows of the last
+    table, [(path, fsid) scrubbed], output lines, every command)."""
     kernel = FakeKernel(dict({"/mnt": OUTER}, **{mount: USB for mount in usb}), devices={
         OUTER: {1: ("/dev/sda2", NO_ERRORS)}, USB: {1: ("/dev/sdb1", SICK)}})
     number = {OUTER: "0:50", USB: "0:51"}
@@ -59,8 +60,9 @@ def _run(monkeypatch, capsys, tmp_path, argv, unmounted, usb=("/mnt/usb",), left
         assert all(command[1:3] == ["scrub", "status"] for command in batch), batch
         replies = []
         for command in batch:
-            end = ends.get(kernel.mounts[command[-1]])
-            lines = SCRUB_NEVER if end is None else SCRUB_RUNNING if end > clock[0] else SCRUB_FINISHED_OK
+            fsid = kernel.mounts[command[-1]]
+            end = ends.get(fsid)
+            lines = SCRUB_ABORTED if fsid in aborted else SCRUB_NEVER if end is None else SCRUB_RUNNING if end > clock[0] else SCRUB_FINISHED_OK
             replies.append(statbtrfs.Reply(lines))
         return replies
 
@@ -117,6 +119,16 @@ def test_a_filesystem_with_another_mount_left_is_read_and_scrubbed_through_that_
     assert [(row[0], row[1], row[6]) for row in rows] == [
         ("/mnt", "/dev/sda2", "0"), ("/mnt/usb, /mnt/usb2", "/dev/sdb1", "40")]
     assert commands[-1][-1] == "/mnt/usb2"
+
+
+@pytest.mark.parametrize("left", LEFT)
+def test_the_advice_to_resume_a_scrub_names_a_mount_that_is_still_there(monkeypatch, capsys, tmp_path, left):
+    # Up to 0.55 it named /mnt/usb to the end: a command that fails, or, on a btrfs root, one about the scrub of that.
+    _code, _rows, _scrubbed, out, _commands = _run(monkeypatch, capsys, tmp_path, ["-w", "-i", "1"], ["/mnt/usb"],
+                                                  usb=("/mnt/usb", "/mnt/usb2"), left=left, aborted=[USB])
+    advice = [line for line in out if "did not complete: continue it with" in line]
+    assert advice[0].endswith(" `btrfs scrub resume /mnt/usb`.")
+    assert advice[-1].endswith(" `btrfs scrub resume /mnt/usb2`."), out
 
 
 @pytest.mark.parametrize("number, held", [("0:51", ["/mnt/usb", "/mnt/usb2"]), ("0:52", ["/mnt/usb2"])], ids=["the-same", "another"])

@@ -1433,7 +1433,7 @@ def build_status(polled):
             failures.append(first)
         elif scrub_data["incomplete"]:
             notes.append(f"{YELLOW}The last scrub of {mounts} did not complete: continue it with "
-                         f"`{' '.join(scrub_command('resume', scrub_mount(fs)))}`.{RESET}")
+                         f"`{' '.join(scrub_command('resume', scrub_mount(mounted)))}`.{RESET}")
             failures.append(first)
         rows.append([
             f"{RED}forced read-only{RESET}: {mounts}" if forced is True else mounts,
@@ -1513,11 +1513,11 @@ def is_read_only(mount):
     except OSError:
         return False
 
-def scrub_mount(fs):
-    """The mount of filesystem fs to run scrub start|resume through: the first that is not read-only, as a
+def scrub_mount(mounted):
+    """The mount of filesystem mounted (still_mounted) to run scrub start|resume through: the first that is not read-only, as a
     read-only scrub repairs nothing, and the first of all (so `-r`) only when every mount is read-only. The first
     mount stays the filesystem's identity for status, holds and the summary."""
-    return next((mount for mount in fs['mounts'] if not is_read_only(mount)), fs['mounts'][0])
+    return next((mount for mount in mounted['mounts'] if not is_read_only(mount)), mounted['mounts'][0])
 
 def scrub_command(verb, mount):
     """`btrfs scrub start|resume`, read-only (-r) on a read-only mount, where nothing could be repaired anyway."""

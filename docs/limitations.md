@@ -139,11 +139,3 @@ Approved known limitations and deferrals. Reviewers: read this first, and don't 
   the disk about the path.
 - Approved: chief's decision C1360, 2026-12-25, not the user's words. To undo, the user says: "a path that is not mounted
   must never take a neighbour".
-
-### The advice to resume a scrub can name a mount point that is gone
-- Kind: deferred
-- What the operator sees: with -s or -w, a filesystem mounted in several places is unmounted at one of them meanwhile, and
-  its last scrub did not complete: "continue it with `btrfs scrub resume <path>`" can name the unmounted one. The command
-  then fails, or, where that path lies on another btrfs (a btrfs root), is about that one's scrub. As in 0.54.
-- Why: the advice is made from the mounts found at the start, not from those still there.
-- Revisit when: the next version.
