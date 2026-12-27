@@ -90,7 +90,7 @@ def test_finding_the_mounts_runs_no_command(monkeypatch):
 
 # --- which mounts their mount point leads to ------------------------------------------
 
-# Real but for the paths and the type (tmpfs): what a kernel 7.0 listed after these mounts, one after the other. It reached 7 of
+# Real but for the paths and the type (tmpfs): what a kernel 7.0 listed after these mounts, one after the other. It reached 6 of
 # the 11 by their mount points (the mnt_id of an open of each).
 STACKED = """\
 6262 6261 0:183 / / rw,relatime - btrfs root rw

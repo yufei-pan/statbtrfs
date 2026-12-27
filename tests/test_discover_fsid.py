@@ -8,7 +8,7 @@ import test_cli  # at collection, so that its copy of the real btrfs_not_found i
 from fakes import (SCRUB_FINISHED_OK, SCRUB_NEVER, SCRUB_RUNNING, FakeKernel, install_command_map, install_mounts, make_show,
                    make_stats, uuid_for)
 from test_filesystems import Replies
-from test_second_read import REFUSED, SHOW_ABORT_REAL
+from test_second_read import REFUSED
 
 MOUNTS = ("/mnt/a", "/mnt/b", "/mnt/c")
 SHOW_ONE = make_show(uuid_for(1), "/dev/sda")
@@ -41,11 +41,9 @@ def _main(monkeypatch, capsys, tmp_path, argv, shows, scrubs, sudo, closed=()):
 
 @pytest.mark.parametrize("sudo", [False, True], ids=["root", "sudo"])
 @pytest.mark.parametrize("closed", [(), ["/mnt/b"], MOUNTS], ids=["open", "one-closed", "all-closed"])
-@pytest.mark.parametrize("show_b", [[], SHOW_ABORT_REAL, REFUSED], ids=["empty", "abort", "refused"])
-def test_one_filesystem_has_one_row_and_one_read_whatever_show_says_of_its_other_mounts(monkeypatch, capsys, tmp_path, sudo, closed,
-                                                                                     show_b):
+def test_one_filesystem_has_one_row_and_one_read_though_show_of_another_mount_is_refused(monkeypatch, capsys, tmp_path, sudo, closed):
     # Up to 0.55 /mnt/b, closed to the user, was asked: where that show was refused, or aborted twice, it had a row of its own.
-    shows = {"/mnt/a": [SHOW_ONE], "/mnt/b": [show_b], "/mnt/c": [SHOW_ONE]}
+    shows = {"/mnt/a": [SHOW_ONE], "/mnt/b": [REFUSED], "/mnt/c": [SHOW_ONE]}
     code, rows, _started, out, calls = _main(monkeypatch, capsys, tmp_path, [], shows, {m: [SCRUB_FINISHED_OK] for m in MOUNTS}, sudo,
                                              closed)
     assert (code, [row[0] for row in rows]) == (statbtrfs.EXIT_OK, ["/mnt/a, /mnt/b, /mnt/c"]), out

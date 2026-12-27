@@ -224,7 +224,8 @@ def test_a_filesystem_that_is_not_read_only_is_not_asked(monkeypatch):
 def test_sync_errno_is_the_errno_of_open_or_the_ioctl(tmp_path):
     real = real_sync_errno
     assert real(str(tmp_path / "missing")) == errno.ENOENT
-    assert real(str(tmp_path)) in (errno.ENOTTY, errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP)  # not a btrfs
+    # /dev is no btrfs; pytest's own folder can lie on one (openSUSE, Fedora).
+    assert real("/dev") in (errno.ENOTTY, errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP)
     assert statbtrfs.BTRFS_IOC_SYNC == 0x9408
 
 

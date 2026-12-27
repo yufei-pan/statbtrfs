@@ -1,7 +1,7 @@
 import pytest
 
 import statbtrfs
-from fakes import CommandMap, FakeKernel, install_mounts, mountinfo_line, reply, uuid_for
+from fakes import CommandMap, FakeKernel, mountinfo_line, reply, uuid_for
 
 
 def _discover(lines):

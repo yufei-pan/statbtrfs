@@ -87,10 +87,11 @@ def _read(tmp_path, mount, environment=(), **kwargs):
     return done, set(asked.read_bytes().splitlines())
 
 
+# 3.6 in a C locale (CentOS 7's own) reads the name as ASCII: the escaped bytes then, whatever stdout's encoding is.
 @pytest.mark.parametrize("environment, shown", [
-    ({"PYTHONIOENCODING": "ascii"}, [rb"/mnt/donn\xe9es"]),
+    ({"PYTHONIOENCODING": "ascii"}, [rb"/mnt/donn\xe9es", rb"/mnt/donn\udcc3\udca9es"]),
     ({"LC_ALL": "C", "PYTHONIOENCODING": ""}, ["/mnt/données".encode(), rb"/mnt/donn\udcc3\udca9es"]),  # cron's: 3.6 takes ASCII for it
-    ({"PYTHONIOENCODING": "utf-8"}, ["/mnt/données".encode()]),
+    ({"PYTHONIOENCODING": "utf-8"}, ["/mnt/données".encode(), rb"/mnt/donn\udcc3\udca9es"]),
 ], ids=["ascii", "cron", "utf-8"])
 def test_a_name_that_stdout_has_no_code_for_ends_no_run(tmp_path, environment, shown):
     # Up to 0.55 a traceback, exit 1: the code for "problems found".

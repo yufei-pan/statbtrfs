@@ -172,8 +172,7 @@ def test_the_first_mount_that_opens_gives_the_reading_and_the_first_mount_the_sc
                                                                                          tmp_path):
     # /mnt/a and /mnt/b are one filesystem, and /mnt/a does not open.
     kernel = FakeKernel({"/mnt/b": FSID}, {FSID: RAID1}, closed=["/mnt/a"])
-    show = {("btrfs", "filesystem", "show", "/mnt/a"): [make_show(FSID, "/dev/loop0", "/dev/loop1")]}
-    run = _run(monkeypatch, capsys, tmp_path, kernel, show, same=True)
+    run = _run(monkeypatch, capsys, tmp_path, kernel, same=True)
     assert run.code == statbtrfs.EXIT_OK, run.out
     assert run.commands[-1] == [SCRUB_STATUS]
     assert [row[:2] for row in run.rows] == [["/mnt/a, /mnt/b", "/dev/loop0, /dev/loop1"]]
