@@ -170,6 +170,14 @@ def test_a_candidate_the_ioctl_cannot_tell_about_is_exit_2(monkeypatch, capsys, 
     assert "forced read-only:" not in out
 
 
+def test_one_read_write_mount_of_several_is_enough_to_look_forced(monkeypatch):
+    # Closed to the user, both of them: it can't be told, which is not healthy.
+    fs = {"uuid": None, "device": "0:39", "mounts": ["/root/sample/a", "/root/sample/b"]}
+    monkeypatch.setattr(statbtrfs, "sync_errno", lambda mount: errno.EACCES)
+    for lines in (REAL_REMOUNTED_RO_BESIDE, REAL_REMOUNTED_RO_BESIDE[::-1]):
+        assert statbtrfs.forced_state(statbtrfs.still_mounted(fs, statbtrfs.parse_mountinfo(lines))) == statbtrfs.UNTOLD
+
+
 def test_the_first_mount_that_answers_decides(monkeypatch):
     install_status(monkeypatch, statbtrfs, {
         "/mnt/a": (make_show(uuid_for(1)), STATS_ZERO, SCRUB_FINISHED_OK),

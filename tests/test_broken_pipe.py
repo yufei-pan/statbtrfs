@@ -111,6 +111,13 @@ def test_a_full_disk_under_the_output_is_a_failed_check_not_a_problem_found(tmp_
     assert asked == {b"/mnt/a"}
 
 
+@pytest.mark.parametrize("ended, code", [(0, 2), (1, 1), (2, 2), (130, 130)])
+def test_lost_output_changes_only_the_code_of_a_healthy_run(monkeypatch, capsys, ended, code):
+    monkeypatch.setattr(statbtrfs, "run", lambda: statbtrfs._unwritten.append("no space") or ended)
+    assert statbtrfs.main() == code
+    assert capsys.readouterr().err == "statbtrfs: not all of the output could be written: no space\n"
+
+
 def test_a_full_disk_under_the_log_leaves_no_filesystem_unscrubbed(monkeypatch, capsys):
     # `statbtrfs -s -m 1 >> log`: up to 0.55 the first scrub started, its message could not be written, and the run was over.
     fake = FakeBtrfs(["/mnt/a", "/mnt/b", "/mnt/c"], polls=1).install(monkeypatch, statbtrfs)
