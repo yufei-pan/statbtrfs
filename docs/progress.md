@@ -10,7 +10,7 @@ Open work lives here and nowhere else (RULES, "Long work: the progress file"). E
 ### Full gate before a cas-toolbox roll-up pins it
 - **0.55's full gate.** State: passed 2026-12-25, the day of its release, at first runs, no RERUN or FAILED line: the suites on 3.14, 3.11 and 3.6; CentOS 7 on 3.11 and 3.6.8, the suite and real btrfs as root. Main's CI for its push (run 51874746802) is green in all its jobs at the first attempt. The upgrade from PyPI: the files equal the tag. The week-53 roll-up pins 0.55. From: cas/CLAUDE.md's Monday roll-up rule.
 
-### statbtrfs 0.56 (after 0.55)
+### statbtrfs 0.56 (after 0.55; being built since 2026-12-27, feat/056: the rows below but the one that waits for a VM, the smaller points that 0.55 left, and multiCMD 1.86 embedded)
 - **The two deferred entries of docs/limitations.md** (both as in 0.54): a filesystem that btrfs forced read-only, and somebody then remounted read-only, reads healthy; the advice to resume a scrub can name a mount point that was unmounted meanwhile. State: not started. From: the build and reviews of 0.55, 2026-12-25, not asked.
 - **Check before 0.47's release, if a test VM has btrfs with sudo 1.9.14 or later: a scrub started on a terminal through sudo survives the terminal's close** (0.47's build measured it with real btrfs on sudo 1.8.23 only; on 1.9.16 a stand-in survived, and sudo gave the command no pty as its stdio is not a terminal). State: not run: no test VM has sudo 1.9.14 or later with btrfs (the root-test VM has sudo 1.9.13p3, 2026-11-28), so 0.49 was released without it (the main session's call, 2026-11-30); run it when such a VM exists. From: 0.47's second opinions (s05 item 10).
 
