@@ -133,6 +133,16 @@ def test_a_pile_of_mounts_and_a_table_that_changed_while_it_was_read_come_to_an_
     assert _points(ring)[0] == "/"
 
 
+def test_of_two_mounts_at_one_place_a_path_reaches_the_first():
+    # As CentOS 7's kernel lists them where a tree propagates under a mount and its root is itself mounted over: /a/x led to 0:40, and
+    # the forced 0:44 read as healthy through it. (Later kernels put the one on the other.)
+    lines = [mountinfo_line("/", n=1, parent=0, fstype="xfs"), mountinfo_line("/a/x", n=95, fstype="tmpfs"),
+             mountinfo_line("/a/x", n=89, parent=95, device="0:40"), mountinfo_line("/m/x", n=94, device="0:44"),
+             mountinfo_line("/a/x", n=96, parent=95, device="0:44")]
+    assert [(mount.device, mount.point, mount.hidden) for mount in statbtrfs.parse_mountinfo(lines)] == [
+        ("0:40", "/a/x", False), ("0:44", "/m/x", False), ("0:44", "/a/x", True)]
+
+
 def test_a_mount_point_longer_than_the_kernel_opens_leads_nowhere():
     # PATH_MAX: 4096 bytes with the end. The table lists longer ones; walked folder by folder, 400,000 folders took 28 s.
     points = ["/a" * 2047 + "b", "/\u00e9" * 1365, "/a" * 2048, "/\u00e9" * 1366]

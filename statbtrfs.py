@@ -597,7 +597,9 @@ def _mount_at(lines):
     walks a path folder by folder, and goes on in what is mounted on each: so a mount is hidden by one over it, or over a folder
     above it. What is mounted over / is passed over: a path starts at the root, and looks at no mount there."""
     ids = {fields[0] for fields in lines}
-    over = {(fields[1], fields[4]): fields[0] for fields in lines}  # (the mount below, the folder in it): the mount on it
+    # (the mount below, the folder in it): the mount on it. CentOS 7's kernel can have two at one place (one that propagates under
+    # another): a path reaches the first.
+    over = {(fields[1], fields[4]): fields[0] for fields in reversed(lines)}
     # The root's own parent is not listed, or is itself; in a chroot to a plain folder the mount it lies in is not listed either.
     root = next((fields[0] if fields[4] == '/' else fields[1] for fields in lines
                  if fields[1] not in ids or fields[0] == fields[1]), None)
